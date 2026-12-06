@@ -401,6 +401,14 @@ pub struct Label {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Milestone {
+    pub id: i64,
+    pub title: String,
+    pub description: Option<String>,
+    pub due_on: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Issue {
     pub id: i64,
     pub number: i64,
@@ -410,10 +418,156 @@ pub struct Issue {
     pub user: Option<User>,
     pub assignees: Option<Vec<User>>,
     pub labels: Option<Vec<Label>>,
+    pub milestone: Option<Milestone>,
     pub html_url: String,
+    pub url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub closed_at: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub is_locked: Option<bool>,
+    #[serde(default)]
+    pub pin_order: Option<i64>,
+    #[serde(default)]
+    pub pull_request: Option<serde_json::Value>,
+    #[serde(default)]
+    pub repository: Option<Repository>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: i64,
+    pub body: String,
+    pub user: Option<User>,
+    pub html_url: Option<String>,
+    pub issue_url: Option<String>,
+    pub pull_request_url: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IssueFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub milestones: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assigned_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mentioned_by: Option<String>,
+}
+
+impl IssueFilters {
+    pub fn to_query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = self
+            .state
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("state", value);
+        }
+        if !self.labels.is_empty() {
+            query.append_pair("labels", &self.labels.join(","));
+        }
+        if let Some(value) = self
+            .search
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("q", value);
+        }
+        if let Some(value) = self
+            .issue_type
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("type", value);
+        }
+        if !self.milestones.is_empty() {
+            query.append_pair("milestones", &self.milestones.join(","));
+        }
+        for (name, value) in [
+            ("since", self.since.as_deref()),
+            ("before", self.before.as_deref()),
+            ("created_by", self.created_by.as_deref()),
+            ("assigned_by", self.assigned_by.as_deref()),
+            ("mentioned_by", self.mentioned_by.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+
+        query.finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateIssueOption {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed: Option<bool>,
+}
+
+impl CreateIssueOption {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            body: None,
+            assignees: None,
+            labels: None,
+            milestone: None,
+            closed: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EditIssueOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateIssueCommentOption {
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SetIssueLabelsOption {
+    pub labels: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -583,6 +737,94 @@ impl ForgejoClient {
             &format!("/repos/{owner}/{repo}"),
             None::<&serde_json::Value>,
         )
+    }
+}
+
+impl ForgejoClient {
+    pub fn list_issues(
+        &self,
+        owner: &str,
+        repo: &str,
+        filters: &IssueFilters,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Issue>, ApiError> {
+        let query = filters.to_query();
+        let path = if query.is_empty() {
+            format!("/repos/{owner}/{repo}/issues")
+        } else {
+            format!("/repos/{owner}/{repo}/issues?{query}")
+        };
+        self.get_page(&path, page, per_page)
+    }
+
+    pub fn get_issue(&self, owner: &str, repo: &str, index: i64) -> Result<Issue, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/issues/{index}"))
+    }
+
+    pub fn create_issue(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreateIssueOption,
+    ) -> Result<Issue, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/issues"),
+            Some(payload),
+        )
+    }
+
+    pub fn edit_issue(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &EditIssueOption,
+    ) -> Result<Issue, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/issues/{index}"),
+            Some(payload),
+        )
+    }
+
+    pub fn create_issue_comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &CreateIssueCommentOption,
+    ) -> Result<Comment, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/issues/{index}/comments"),
+            Some(payload),
+        )
+    }
+
+    pub fn set_issue_labels(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &SetIssueLabelsOption,
+    ) -> Result<Issue, ApiError> {
+        self.request(
+            Method::Put,
+            &format!("/repos/{owner}/{repo}/issues/{index}/labels"),
+            Some(payload),
+        )
+    }
+
+    pub fn list_repository_labels(
+        &self,
+        owner: &str,
+        repo: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Label>, ApiError> {
+        self.get_page(&format!("/repos/{owner}/{repo}/labels"), page, per_page)
     }
 }
 
@@ -778,6 +1020,190 @@ mod tests {
             requests[1].url,
             "https://codeberg.org/api/v1/orgs/group/repos?page=1&limit=30"
         );
+    }
+
+    const ISSUE_JSON: &str = r##"{
+        "id": 1,
+        "number": 1,
+        "title": "Test issue",
+        "state": "open",
+        "body": "Issue body",
+        "user": {
+            "id": 1,
+            "login": "octocat"
+        },
+        "assignees": [
+            {
+                "id": 2,
+                "login": "assignee"
+            }
+        ],
+        "labels": [
+            {
+                "id": 1,
+                "name": "bug",
+                "color": "#ff0000"
+            }
+        ],
+        "milestone": {
+            "id": 1,
+            "title": "v1.0"
+        },
+        "html_url": "https://codeberg.org/owner/repo/issues/1",
+        "url": "https://codeberg.org/api/v1/repos/owner/repo/issues/1",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z",
+        "closed_at": null,
+        "is_locked": false,
+        "pin_order": 1
+    }"##;
+
+    const COMMENT_JSON: &str = r##"{
+        "id": 1,
+        "body": "Test comment",
+        "user": {
+            "id": 1,
+            "login": "octocat"
+        },
+        "html_url": "https://codeberg.org/owner/repo/issues/1#issuecomment-1",
+        "issue_url": "https://codeberg.org/owner/repo/issues/1",
+        "pull_request_url": "",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z"
+    }"##;
+
+    #[test]
+    fn encodes_issue_filters() {
+        let filters = IssueFilters {
+            state: Some("open".to_string()),
+            labels: vec!["bug".to_string(), "ui".to_string()],
+            search: Some("login bug".to_string()),
+            issue_type: Some("issues".to_string()),
+            milestones: vec!["v1.0".to_string()],
+            since: Some("2026-01-01T00:00:00Z".to_string()),
+            before: Some("2026-01-02T00:00:00Z".to_string()),
+            created_by: Some("octocat".to_string()),
+            assigned_by: Some("assignee".to_string()),
+            mentioned_by: Some("reviewer".to_string()),
+        };
+
+        let query = filters.to_query();
+        assert!(query.contains("state=open"));
+        assert!(query.contains("labels=bug%2Cui"));
+        assert!(query.contains("q=login+bug"));
+        assert!(query.contains("type=issues"));
+        assert!(query.contains("milestones=v1.0"));
+        assert!(query.contains("since=2026-01-01T00%3A00%3A00Z"));
+        assert!(query.contains("before=2026-01-02T00%3A00%3A00Z"));
+        assert!(query.contains("created_by=octocat"));
+        assert!(query.contains("assigned_by=assignee"));
+        assert!(query.contains("mentioned_by=reviewer"));
+    }
+
+    #[test]
+    fn lists_and_gets_issues() {
+        let transport = Arc::new(MockTransport::new(vec![response(200, ISSUE_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let issue = client.get_issue("owner", "repo", 1).unwrap();
+
+        assert_eq!(issue.number, 1);
+        assert_eq!(issue.title, "Test issue");
+        assert_eq!(issue.state, "open");
+        assert_eq!(issue.body.as_deref(), Some("Issue body"));
+        assert_eq!(
+            issue.user.as_ref().unwrap().login.as_deref(),
+            Some("octocat")
+        );
+        assert_eq!(issue.labels.as_ref().unwrap().len(), 1);
+        assert_eq!(issue.milestone.as_ref().unwrap().title, "v1.0");
+
+        let transport = Arc::new(MockTransport::new(vec![response(
+            200,
+            &format!("[{ISSUE_JSON}]"),
+        )]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let filters = IssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("issues".to_string()),
+            ..Default::default()
+        };
+        let issues = client
+            .list_issues("owner", "repo", &filters, 1, 30)
+            .unwrap();
+        assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn creates_edits_and_comments_on_issues() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(201, ISSUE_JSON),
+            response(200, ISSUE_JSON),
+            response(201, COMMENT_JSON),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = CreateIssueOption {
+            title: "Test issue".to_string(),
+            body: Some("Issue body".to_string()),
+            assignees: Some(vec!["assignee".to_string()]),
+            labels: Some(vec![1]),
+            milestone: Some(1),
+            closed: Some(false),
+        };
+
+        let issue = client.create_issue("owner", "repo", &payload).unwrap();
+        assert_eq!(issue.number, 1);
+
+        let edit = EditIssueOption {
+            state: Some("closed".to_string()),
+            ..Default::default()
+        };
+        let edited = client.edit_issue("owner", "repo", 1, &edit).unwrap();
+        assert_eq!(edited.state, "open");
+
+        let comment = CreateIssueCommentOption {
+            body: "Test comment".to_string(),
+        };
+        let comment = client
+            .create_issue_comment("owner", "repo", 1, &comment)
+            .unwrap();
+        assert_eq!(comment.id, 1);
+
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].method, Method::Post);
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/issues"
+        );
+        assert_eq!(requests[1].method, Method::Patch);
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/issues/1"
+        );
+        assert_eq!(requests[2].method, Method::Post);
+        assert_eq!(
+            requests[2].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/issues/1/comments"
+        );
+    }
+
+    #[test]
+    fn sets_issue_labels() {
+        let transport = Arc::new(MockTransport::new(vec![response(200, ISSUE_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = SetIssueLabelsOption { labels: vec![1] };
+
+        let issue = client
+            .set_issue_labels("owner", "repo", 1, &payload)
+            .unwrap();
+        assert_eq!(issue.number, 1);
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Put);
+        assert_eq!(
+            request.url,
+            "https://codeberg.org/api/v1/repos/owner/repo/issues/1/labels"
+        );
+        assert!(request.body.as_deref().unwrap().contains(r#""labels":[1]"#));
     }
 
     #[test]
