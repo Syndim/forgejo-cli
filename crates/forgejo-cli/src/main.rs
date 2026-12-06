@@ -2,7 +2,17 @@ use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
+use forgejo::api::{
+    Attachment, Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption,
+    CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
+    EditIssueOption, EditPullRequestOption, EditReleaseOption, EditRepoOption, ForgejoClient,
+    Issue, IssueFilters, MergePullRequestOption, PullRequest, PullRequestFilters, PullReview,
+    Release, Repository, SetIssueLabelsOption,
+};
 use forgejo::auth::{AuthStore, normalize_host};
+use forgejo::context::{
+    ContextOptions, GitRemoteProvider, RepositoryContext, resolve_repo_context,
+};
 
 #[derive(Parser)]
 #[command(
@@ -25,6 +35,8 @@ enum Command {
     /// Manage Forgejo pull requests.
     #[command(name = "pr")]
     PullRequest(PullRequestCommand),
+    /// Manage Forgejo releases.
+    Release(ReleaseCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -184,17 +196,6 @@ fn logout(host: Option<String>) -> anyhow::Result<()> {
 
 use std::path::Path;
 use std::process::Command as ProcessCommand;
-
-use forgejo::api::{
-    Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption,
-    CreatePullRequestOption, CreatePullReviewOption, CreateRepoOption, EditIssueOption,
-    EditPullRequestOption, EditRepoOption, ForgejoClient, Issue, IssueFilters,
-    MergePullRequestOption, PullRequest, PullRequestFilters, PullReview, Repository,
-    SetIssueLabelsOption,
-};
-use forgejo::context::{
-    ContextOptions, GitRemoteProvider, RepositoryContext, resolve_repo_context,
-};
 
 #[derive(Subcommand)]
 enum RepoSubcommand {
@@ -2284,6 +2285,646 @@ fn pr_review(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum ReleaseSubcommand {
+    /// List releases.
+    List {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Include drafts.
+        #[arg(long)]
+        draft: bool,
+        /// Include pre-releases.
+        #[arg(long)]
+        prerelease: bool,
+        /// Search text.
+        #[arg(long)]
+        search: Option<String>,
+        /// Open the release list in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print release data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Show a release.
+    View {
+        /// Release tag, or `latest` for the most recent release.
+        release: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the release in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print release data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a release.
+    Create {
+        /// Release tag.
+        tag: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Release title.
+        #[arg(long)]
+        name: Option<String>,
+        /// Release notes.
+        #[arg(long)]
+        notes: Option<String>,
+        /// Read release notes from a file, or `-` for stdin.
+        #[arg(long)]
+        notes_file: Option<String>,
+        /// Create the release as a draft.
+        #[arg(long)]
+        draft: bool,
+        /// Create the release as a pre-release.
+        #[arg(long)]
+        prerelease: bool,
+        /// Target commit or branch.
+        #[arg(long)]
+        target: Option<String>,
+        /// Upload assets, repeated for each file.
+        #[arg(long = "asset")]
+        assets: Vec<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print release data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Edit a release.
+    Edit {
+        /// Existing release tag.
+        tag: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// New release tag.
+        #[arg(long)]
+        new_tag: Option<String>,
+        /// New release title.
+        #[arg(long)]
+        name: Option<String>,
+        /// New release notes.
+        #[arg(long)]
+        notes: Option<String>,
+        /// Read release notes from a file, or `-` for stdin.
+        #[arg(long)]
+        notes_file: Option<String>,
+        /// Draft state.
+        #[arg(long)]
+        draft: Option<bool>,
+        /// Pre-release state.
+        #[arg(long)]
+        prerelease: Option<bool>,
+        /// Target commit or branch.
+        #[arg(long)]
+        target: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print release data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a release.
+    Delete {
+        /// Release tag.
+        tag: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Upload release assets.
+    Upload {
+        /// Release tag.
+        tag: String,
+        /// Files to upload.
+        files: Vec<String>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Asset name. Only allowed when uploading one file.
+        #[arg(long)]
+        asset_name: Option<String>,
+        /// Replace an existing asset with the same name.
+        #[arg(long)]
+        overwrite: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print attachment data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Download release assets.
+    Download {
+        /// Release tag, or `latest` for the most recent release.
+        release: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Asset name to download. Downloads all assets when omitted.
+        #[arg(long)]
+        asset: Option<String>,
+        /// Output file or directory.
+        #[arg(long)]
+        output: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct ReleaseCommand {
+    #[command(subcommand)]
+    command: ReleaseSubcommand,
+}
+
+fn render_release(release: &Release) -> String {
+    [
+        format!("Tag: {}", release.tag_name),
+        format!("Title: {}", release.name.as_deref().unwrap_or("-")),
+        format!("Draft: {}", release.draft.unwrap_or(false)),
+        format!("Pre-release: {}", release.prerelease.unwrap_or(false)),
+        format!("Created: {}", release.created_at),
+        format!("URL: {}", release.html_url.as_deref().unwrap_or("-")),
+        release.body.as_deref().unwrap_or("").to_string(),
+    ]
+    .join("\n")
+}
+
+fn render_release_list(releases: &[Release]) -> String {
+    if releases.is_empty() {
+        return "No releases found.".to_string();
+    }
+
+    releases
+        .iter()
+        .map(|release| {
+            let draft_marker = if release.draft.unwrap_or(false) {
+                " [draft]"
+            } else if release.prerelease.unwrap_or(false) {
+                " [pre-release]"
+            } else {
+                ""
+            };
+            format!(
+                "{tag}{draft_marker} {title}",
+                tag = release.tag_name,
+                draft_marker = draft_marker,
+                title = release.name.as_deref().unwrap_or("-")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_attachment(attachment: &Attachment) -> String {
+    [
+        format!("Asset: {}", attachment.name),
+        format!("Size: {}", attachment.size.unwrap_or(0)),
+        format!("Downloads: {}", attachment.download_count.unwrap_or(0)),
+        format!("URL: {}", attachment.browser_download_url),
+    ]
+    .join("\n")
+}
+
+fn resolve_release(
+    client: &ForgejoClient,
+    owner: &str,
+    repo: &str,
+    release: &str,
+) -> anyhow::Result<Release> {
+    if release.eq_ignore_ascii_case("latest") {
+        return Ok(client.get_latest_release(owner, repo)?);
+    }
+
+    Ok(client.get_release_by_tag(owner, repo, release)?)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn release_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    draft: bool,
+    prerelease: bool,
+    search: Option<String>,
+    web: bool,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if web {
+        let url = format!(
+            "{}/{owner}/{repo}/releases",
+            client.base_url().trim_end_matches('/')
+        );
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    let mut path = format!("/repos/{owner}/{repo}/releases?");
+    if draft {
+        path.push_str("draft=true&");
+    }
+    if prerelease {
+        path.push_str("pre-release=true&");
+    }
+    if let Some(search) = search.filter(|value| !value.trim().is_empty()) {
+        path.push_str(&format!(
+            "q={}",
+            url::form_urlencoded::byte_serialize(search.as_bytes()).collect::<String>()
+        ));
+        path.push('&');
+    }
+    path.pop();
+
+    let releases = client.get_page::<Release>(&path, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&releases)?);
+    } else {
+        println!("{}", render_release_list(&releases));
+    }
+
+    Ok(())
+}
+
+fn release_view(
+    repository: Option<String>,
+    release: String,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &release)?;
+    if web {
+        let url = release.html_url.unwrap_or_else(|| {
+            format!(
+                "{}/{owner}/{repo}/releases/tag/{}",
+                client.base_url(),
+                release.tag_name
+            )
+        });
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&release)?);
+    } else {
+        println!("{}", render_release(&release));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn release_create(
+    repository: Option<String>,
+    tag: String,
+    name: Option<String>,
+    notes: Option<String>,
+    notes_file: Option<String>,
+    draft: bool,
+    prerelease: bool,
+    target: Option<String>,
+    assets: Vec<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let body = if notes.is_some() || notes_file.is_some() || !std::io::stdin().is_terminal() {
+        Some(read_text(notes, notes_file, "release notes")?)
+    } else {
+        None
+    };
+    let payload = CreateReleaseOption {
+        tag_name: tag.clone(),
+        name: Some(name.unwrap_or_else(|| tag.clone())),
+        body,
+        draft: Some(draft),
+        prerelease: Some(prerelease),
+        target_commitish: target,
+    };
+    let release = client.create_release(&owner, &repo, &payload)?;
+    for asset in &assets {
+        let path = std::path::PathBuf::from(asset);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("asset path has no file name")?;
+        client.upload_release_asset(&owner, &repo, release.id, &path, name)?;
+    }
+
+    let release = client.get_release(&owner, &repo, release.id)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&release)?);
+    } else {
+        println!("{}", render_release(&release));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn release_edit(
+    repository: Option<String>,
+    tag: String,
+    new_tag: Option<String>,
+    name: Option<String>,
+    notes: Option<String>,
+    notes_file: Option<String>,
+    draft: Option<bool>,
+    prerelease: Option<bool>,
+    target: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let body = if notes.is_some() || notes_file.is_some() {
+        Some(read_text(notes, notes_file, "release notes")?)
+    } else {
+        None
+    };
+
+    if new_tag.is_none()
+        && name.is_none()
+        && body.is_none()
+        && draft.is_none()
+        && prerelease.is_none()
+        && target.is_none()
+    {
+        bail!("at least one release field must be changed");
+    }
+
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &tag)?;
+    let payload = EditReleaseOption {
+        tag_name: new_tag,
+        name,
+        body,
+        draft,
+        prerelease,
+        target_commitish: target,
+    };
+    let updated = client.edit_release(&owner, &repo, release.id, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        println!("{}", render_release(&updated));
+    }
+
+    Ok(())
+}
+
+fn release_delete(
+    repository: Option<String>,
+    tag: String,
+    yes: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &tag)?;
+    if !yes && !confirm(&format!("Delete release {tag}? Type yes to confirm:"))? {
+        bail!("release deletion was not confirmed");
+    }
+
+    client.delete_release(&owner, &repo, release.id)?;
+    println!("Deleted release {tag}");
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn release_upload(
+    repository: Option<String>,
+    tag: String,
+    files: Vec<String>,
+    asset_name: Option<String>,
+    overwrite: bool,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    if files.is_empty() {
+        bail!("provide at least one file to upload");
+    }
+
+    if asset_name.is_some() && files.len() > 1 {
+        bail!("--asset-name can only be used when uploading one file");
+    }
+
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &tag)?;
+    let existing_assets = client.list_release_assets(&owner, &repo, release.id)?;
+    let mut attachments = Vec::new();
+
+    for file in files {
+        let path = std::path::PathBuf::from(&file);
+        if !path.is_file() {
+            bail!("asset file does not exist: {file}");
+        }
+
+        let name = asset_name
+            .clone()
+            .or_else(|| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+            })
+            .context("asset path has no file name")?;
+
+        if let Some(existing) = existing_assets
+            .iter()
+            .find(|asset| asset.name.eq_ignore_ascii_case(&name))
+        {
+            if !overwrite {
+                bail!("asset {name} already exists; use --overwrite to replace it");
+            }
+
+            client.delete_release_asset(&owner, &repo, release.id, existing.id)?;
+        }
+
+        let attachment = client.upload_release_asset(&owner, &repo, release.id, &path, &name)?;
+        attachments.push(attachment);
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&attachments)?);
+    } else {
+        for attachment in attachments {
+            println!("{}", render_attachment(&attachment));
+        }
+    }
+
+    Ok(())
+}
+
+fn release_download(
+    repository: Option<String>,
+    release: String,
+    asset: Option<String>,
+    output: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &release)?;
+    let assets = release.assets.unwrap_or_default();
+    if assets.is_empty() {
+        bail!("the release has no assets");
+    }
+
+    let selected = match asset {
+        Some(ref asset) => vec![
+            assets
+                .iter()
+                .find(|candidate| candidate.name.eq_ignore_ascii_case(asset))
+                .with_context(|| format!("asset {asset} was not found"))?
+                .clone(),
+        ],
+        None => assets,
+    };
+
+    let output_path = output.map(std::path::PathBuf::from);
+    let mut saved_paths = Vec::new();
+    for attachment in &selected {
+        let destination = match &output_path {
+            Some(path) if path.is_dir() || (asset.as_ref().is_none() && output_path.is_some()) => {
+                path.join(&attachment.name)
+            }
+            Some(path) if asset.is_some() && selected.len() == 1 => path.clone(),
+            Some(path) => bail!(
+                "when downloading multiple assets, --output must be a directory: {}",
+                path.display()
+            ),
+            None => std::path::PathBuf::from(&attachment.name),
+        };
+
+        if let Some(parent) = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).context("failed to create output directory")?;
+        }
+
+        client.download_release_asset(attachment, &destination)?;
+        saved_paths.push(destination.display().to_string());
+    }
+
+    for path in saved_paths {
+        println!("Downloaded {path}");
+    }
+
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -2534,6 +3175,91 @@ fn main() -> anyhow::Result<()> {
             } => pr_review(
                 repository, number, action, body, body_file, commit, remote, host, json,
             ),
+        },
+        Command::Release(release) => match release.command {
+            ReleaseSubcommand::List {
+                repository,
+                remote,
+                host,
+                draft,
+                prerelease,
+                search,
+                web,
+                json,
+                page,
+                limit,
+            } => release_list(
+                repository, remote, host, draft, prerelease, search, web, json, page, limit,
+            ),
+            ReleaseSubcommand::View {
+                repository,
+                release,
+                remote,
+                host,
+                web,
+                json,
+            } => release_view(repository, release, remote, host, web, json),
+            ReleaseSubcommand::Create {
+                repository,
+                tag,
+                name,
+                notes,
+                notes_file,
+                draft,
+                prerelease,
+                target,
+                assets,
+                remote,
+                host,
+                json,
+            } => release_create(
+                repository, tag, name, notes, notes_file, draft, prerelease, target, assets,
+                remote, host, json,
+            ),
+            ReleaseSubcommand::Edit {
+                repository,
+                tag,
+                new_tag,
+                name,
+                notes,
+                notes_file,
+                draft,
+                prerelease,
+                target,
+                remote,
+                host,
+                json,
+            } => release_edit(
+                repository, tag, new_tag, name, notes, notes_file, draft, prerelease, target,
+                remote, host, json,
+            ),
+            ReleaseSubcommand::Delete {
+                repository,
+                tag,
+                yes,
+                remote,
+                host,
+            } => release_delete(repository, tag, yes, remote, host),
+            ReleaseSubcommand::Upload {
+                repository,
+                tag,
+                files,
+                asset_name,
+                overwrite,
+                remote,
+                host,
+                json,
+            } => release_upload(
+                repository, tag, files, asset_name, overwrite, remote, host, json,
+            ),
+            ReleaseSubcommand::Download {
+                repository,
+                release,
+                asset,
+                output,
+                remote,
+                host,
+            } => release_download(repository, release, asset, output, remote, host),
         },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
@@ -2788,6 +3514,60 @@ mod tests {
         assert!(rendered.contains("Head: feature"));
         assert!(rendered.contains("Mergeable: true"));
         assert!(rendered.contains("Pull request body"));
+    }
+
+    fn release() -> Release {
+        Release {
+            id: 1,
+            tag_name: "v1.0.0".to_string(),
+            name: Some("v1.0.0".to_string()),
+            body: Some("First release".to_string()),
+            draft: Some(false),
+            prerelease: Some(false),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            published_at: None,
+            assets: Some(vec![Attachment {
+                id: 1,
+                name: "binary.zip".to_string(),
+                size: Some(1234),
+                browser_download_url:
+                    "https://codeberg.org/owner/repo/releases/download/v1.0.0/binary.zip"
+                        .to_string(),
+                created_at: None,
+                download_count: Some(0),
+                kind: Some("attachment".to_string()),
+                uuid: None,
+            }]),
+            html_url: Some("https://codeberg.org/owner/repo/releases/tag/v1.0.0".to_string()),
+            author: None,
+            target_commitish: Some("main".to_string()),
+            upload_url: None,
+            url: None,
+            tarball_url: None,
+            zipball_url: None,
+        }
+    }
+
+    #[test]
+    fn renders_release() {
+        let rendered = render_release(&release());
+        assert!(rendered.contains("Tag: v1.0.0"));
+        assert!(rendered.contains("Title: v1.0.0"));
+        assert!(rendered.contains("Draft: false"));
+        assert!(rendered.contains("Pre-release: false"));
+        assert!(rendered.contains("First release"));
+    }
+
+    #[test]
+    fn renders_release_list_and_attachment() {
+        assert_eq!(render_release_list(&[release()]), "v1.0.0 v1.0.0");
+        assert_eq!(render_release_list(&[]), "No releases found.");
+
+        let attachment = release().assets.unwrap().remove(0);
+        let rendered = render_attachment(&attachment);
+        assert!(rendered.contains("Asset: binary.zip"));
+        assert!(rendered.contains("Size: 1234"));
+        assert!(rendered.contains("Downloads: 0"));
     }
 
     #[test]

@@ -16,3 +16,4 @@ anyhow = "1.0.105"
 rpassword = "7.5.5"
 forgejo = { path = "../forgejo" }
 serde_json = "1.0.154"
+url = "2.5.9"
