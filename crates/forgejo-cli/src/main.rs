@@ -4,10 +4,10 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use forgejo::api::{
     Attachment, Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption,
-    CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
-    EditIssueOption, EditPullRequestOption, EditReleaseOption, EditRepoOption, ForgejoClient,
-    Issue, IssueFilters, MergePullRequestOption, PullRequest, PullRequestFilters, PullReview,
-    Release, Repository, SetIssueLabelsOption,
+    CreateLabelOption, CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption,
+    CreateRepoOption, EditIssueOption, EditLabelOption, EditPullRequestOption, EditReleaseOption,
+    EditRepoOption, ForgejoClient, Issue, IssueFilters, Label, MergePullRequestOption, PullRequest,
+    PullRequestFilters, PullReview, Release, Repository, SetIssueLabelsOption,
 };
 use forgejo::auth::{AuthStore, normalize_host};
 use forgejo::context::{
@@ -37,6 +37,8 @@ enum Command {
     PullRequest(PullRequestCommand),
     /// Manage Forgejo releases.
     Release(ReleaseCommand),
+    /// Manage Forgejo repository labels.
+    Label(LabelCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -2925,6 +2927,365 @@ fn release_download(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum LabelSubcommand {
+    /// List repository labels.
+    List {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the label list in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print label data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "50")]
+        limit: u32,
+    },
+    /// Show a label.
+    View {
+        /// Label name or ID.
+        label: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print label data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a label.
+    Create {
+        /// Label name.
+        name: String,
+        /// Label color in `#RRGGBB` or `RRGGBB` form.
+        #[arg(long)]
+        color: String,
+        /// Label description.
+        #[arg(long)]
+        description: Option<String>,
+        /// Make the label exclusive.
+        #[arg(long)]
+        exclusive: bool,
+        /// Archive the label.
+        #[arg(long)]
+        archived: bool,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print label data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Edit a label.
+    Edit {
+        /// Existing label name or ID.
+        label: String,
+        /// New label name.
+        #[arg(long)]
+        name: Option<String>,
+        /// New label color.
+        #[arg(long)]
+        color: Option<String>,
+        /// New label description.
+        #[arg(long)]
+        description: Option<String>,
+        /// Exclusive state.
+        #[arg(long)]
+        exclusive: Option<bool>,
+        /// Archived state.
+        #[arg(long)]
+        archived: Option<bool>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print label data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a label.
+    Delete {
+        /// Label name or ID.
+        label: String,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct LabelCommand {
+    #[command(subcommand)]
+    command: LabelSubcommand,
+}
+
+fn render_label(label: &Label) -> String {
+    [
+        format!("Label: {}", label.name),
+        format!("Color: {}", label.color),
+        format!(
+            "Description: {}",
+            label.description.as_deref().unwrap_or("-")
+        ),
+        format!("Exclusive: {}", label.exclusive.unwrap_or(false)),
+        format!("Archived: {}", label.is_archived.unwrap_or(false)),
+        format!("URL: {}", label.url.as_deref().unwrap_or("-")),
+    ]
+    .join("\n")
+}
+
+fn render_label_list(labels: &[Label]) -> String {
+    if labels.is_empty() {
+        return "No labels found.".to_string();
+    }
+
+    labels
+        .iter()
+        .map(|label| format!("[{}] {}", label.color, label.name))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn resolve_label(
+    client: &ForgejoClient,
+    owner: &str,
+    repo: &str,
+    label: &str,
+) -> anyhow::Result<Label> {
+    if let Ok(id) = label.parse::<i64>() {
+        return Ok(client.get_label(owner, repo, id)?);
+    }
+
+    let labels = client.list_repository_labels(owner, repo, 1, 100)?;
+    labels
+        .into_iter()
+        .find(|candidate| candidate.name.eq_ignore_ascii_case(label))
+        .with_context(|| format!("label {label} was not found"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn label_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if web {
+        let url = format!(
+            "{}/{owner}/{repo}/labels",
+            client.base_url().trim_end_matches('/')
+        );
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    let labels = client.list_repository_labels(&owner, &repo, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&labels)?);
+    } else {
+        println!("{}", render_label_list(&labels));
+    }
+
+    Ok(())
+}
+
+fn label_view(
+    label: String,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let label = resolve_label(&client, &owner, &repo, &label)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&label)?);
+    } else {
+        println!("{}", render_label(&label));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn label_create(
+    name: String,
+    color: String,
+    description: Option<String>,
+    exclusive: bool,
+    archived: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let payload = CreateLabelOption {
+        name,
+        color: forgejo::api::normalize_label_color(&color)?,
+        description,
+        exclusive: Some(exclusive),
+        is_archived: Some(archived),
+    };
+    let label = client.create_label(&owner, &repo, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&label)?);
+    } else {
+        println!("{}", render_label(&label));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn label_edit(
+    label: String,
+    name: Option<String>,
+    color: Option<String>,
+    description: Option<String>,
+    exclusive: Option<bool>,
+    archived: Option<bool>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    if name.is_none()
+        && color.is_none()
+        && description.is_none()
+        && exclusive.is_none()
+        && archived.is_none()
+    {
+        bail!("at least one label field must be changed");
+    }
+
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let existing = resolve_label(&client, &owner, &repo, &label)?;
+    let payload = EditLabelOption {
+        name,
+        color: color
+            .map(|color| forgejo::api::normalize_label_color(&color))
+            .transpose()?,
+        description,
+        exclusive,
+        is_archived: archived,
+    };
+    let updated = client.edit_label(&owner, &repo, existing.id, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        println!("{}", render_label(&updated));
+    }
+
+    Ok(())
+}
+
+fn label_delete(
+    label: String,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let existing = resolve_label(&client, &owner, &repo, &label)?;
+    if !yes
+        && !confirm(&format!(
+            "Delete label {}? Type yes to confirm:",
+            existing.name
+        ))?
+    {
+        bail!("label deletion was not confirmed");
+    }
+
+    client.delete_label(&owner, &repo, existing.id)?;
+    println!("Deleted label {}", existing.name);
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -3261,6 +3622,75 @@ fn main() -> anyhow::Result<()> {
                 host,
             } => release_download(repository, release, asset, output, remote, host),
         },
+        Command::Label(label) => match label.command {
+            LabelSubcommand::List {
+                repository,
+                remote,
+                host,
+                web,
+                json,
+                page,
+                limit,
+            } => label_list(repository, remote, host, web, json, page, limit),
+            LabelSubcommand::View {
+                label,
+                repository,
+                remote,
+                host,
+                json,
+            } => label_view(label, repository, remote, host, json),
+            LabelSubcommand::Create {
+                name,
+                color,
+                description,
+                exclusive,
+                archived,
+                repository,
+                remote,
+                host,
+                json,
+            } => label_create(
+                name,
+                color,
+                description,
+                exclusive,
+                archived,
+                repository,
+                remote,
+                host,
+                json,
+            ),
+            LabelSubcommand::Edit {
+                label,
+                name,
+                color,
+                description,
+                exclusive,
+                archived,
+                repository,
+                remote,
+                host,
+                json,
+            } => label_edit(
+                label,
+                name,
+                color,
+                description,
+                exclusive,
+                archived,
+                repository,
+                remote,
+                host,
+                json,
+            ),
+            LabelSubcommand::Delete {
+                label,
+                yes,
+                repository,
+                remote,
+                host,
+            } => label_delete(label, yes, repository, remote, host),
+        },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
@@ -3398,6 +3828,9 @@ mod tests {
                 name: "bug".to_string(),
                 color: "#ff0000".to_string(),
                 description: None,
+                exclusive: Some(false),
+                is_archived: Some(false),
+                url: None,
             }]),
             milestone: Some(forgejo::api::Milestone {
                 id: 1,
@@ -3556,6 +3989,34 @@ mod tests {
         assert!(rendered.contains("Draft: false"));
         assert!(rendered.contains("Pre-release: false"));
         assert!(rendered.contains("First release"));
+    }
+
+    fn label() -> Label {
+        Label {
+            id: 1,
+            name: "bug".to_string(),
+            color: "#ff0000".to_string(),
+            description: Some("Something is broken".to_string()),
+            exclusive: Some(false),
+            is_archived: Some(false),
+            url: Some("https://codeberg.org/owner/repo/labels/1".to_string()),
+        }
+    }
+
+    #[test]
+    fn renders_label() {
+        let rendered = render_label(&label());
+        assert!(rendered.contains("Label: bug"));
+        assert!(rendered.contains("Color: #ff0000"));
+        assert!(rendered.contains("Something is broken"));
+        assert!(rendered.contains("Exclusive: false"));
+        assert!(rendered.contains("Archived: false"));
+    }
+
+    #[test]
+    fn renders_label_list() {
+        assert_eq!(render_label_list(&[label()]), "[#ff0000] bug");
+        assert_eq!(render_label_list(&[]), "No labels found.");
     }
 
     #[test]

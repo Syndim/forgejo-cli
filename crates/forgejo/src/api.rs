@@ -456,6 +456,68 @@ pub struct Label {
     pub name: String,
     pub color: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub exclusive: Option<bool>,
+    #[serde(default)]
+    pub is_archived: Option<bool>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateLabelOption {
+    pub name: String,
+    pub color: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_archived: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EditLabelOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_archived: Option<bool>,
+}
+
+pub fn normalize_label_color(color: &str) -> Result<String, ApiError> {
+    let color = color.trim().trim_start_matches('#');
+    if color.is_empty() {
+        return Err(ApiError::Validation(
+            "a label color is required".to_string(),
+        ));
+    }
+
+    let color = if color.len() == 3 {
+        color
+            .chars()
+            .flat_map(|character| [character, character])
+            .collect::<String>()
+    } else {
+        color.to_string()
+    };
+
+    if color.len() != 6
+        || color
+            .chars()
+            .any(|character| !character.is_ascii_hexdigit())
+    {
+        return Err(ApiError::Validation(format!(
+            "invalid label color: {color}"
+        )));
+    }
+
+    Ok(format!("#{color}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1426,6 +1488,47 @@ impl ForgejoClient {
     }
 }
 
+impl ForgejoClient {
+    pub fn get_label(&self, owner: &str, repo: &str, id: i64) -> Result<Label, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/labels/{id}"))
+    }
+
+    pub fn create_label(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreateLabelOption,
+    ) -> Result<Label, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/labels"),
+            Some(payload),
+        )
+    }
+
+    pub fn edit_label(
+        &self,
+        owner: &str,
+        repo: &str,
+        id: i64,
+        payload: &EditLabelOption,
+    ) -> Result<Label, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/labels/{id}"),
+            Some(payload),
+        )
+    }
+
+    pub fn delete_label(&self, owner: &str, repo: &str, id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/labels/{id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1886,6 +1989,85 @@ mod tests {
         "download_count": 0,
         "kind": "attachment"
     }"##;
+
+    const LABEL_JSON: &str = r##"{
+        "id": 1,
+        "name": "bug",
+        "color": "#ff0000",
+        "description": "Something is broken",
+        "exclusive": false,
+        "is_archived": false,
+        "url": "https://codeberg.org/owner/repo/labels/1"
+    }"##;
+
+    #[test]
+    fn normalizes_label_colors() {
+        assert_eq!(normalize_label_color("ff0000").unwrap(), "#ff0000");
+        assert_eq!(normalize_label_color("#f00").unwrap(), "#ff0000");
+        assert_eq!(normalize_label_color(" f00 ").unwrap(), "#ff0000");
+        assert!(normalize_label_color("").is_err());
+        assert!(normalize_label_color("red").is_err());
+        assert!(normalize_label_color("#ff00").is_err());
+    }
+
+    #[test]
+    fn manages_repository_labels() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, &format!("[{LABEL_JSON}]")),
+            response(201, LABEL_JSON),
+            response(200, LABEL_JSON),
+            response(204, ""),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+
+        let labels = client
+            .list_repository_labels("owner", "repo", 1, 30)
+            .unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].name, "bug");
+        assert_eq!(labels[0].color, "#ff0000");
+
+        let payload = CreateLabelOption {
+            name: "bug".to_string(),
+            color: "#ff0000".to_string(),
+            description: Some("Something is broken".to_string()),
+            exclusive: Some(false),
+            is_archived: Some(false),
+        };
+        let created = client.create_label("owner", "repo", &payload).unwrap();
+        assert_eq!(created.id, 1);
+
+        let edit = EditLabelOption {
+            name: Some("bug".to_string()),
+            color: Some("#00ff00".to_string()),
+            ..Default::default()
+        };
+        let edited = client.edit_label("owner", "repo", 1, &edit).unwrap();
+        assert_eq!(edited.color, "#ff0000");
+
+        client.delete_label("owner", "repo", 1).unwrap();
+
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/labels?page=1&limit=30"
+        );
+        assert_eq!(requests[1].method, Method::Post);
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/labels"
+        );
+        assert_eq!(requests[2].method, Method::Patch);
+        assert_eq!(
+            requests[2].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/labels/1"
+        );
+        assert_eq!(requests[3].method, Method::Delete);
+        assert_eq!(
+            requests[3].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/labels/1"
+        );
+    }
 
     #[test]
     fn gets_creates_edits_and_deletes_releases() {
