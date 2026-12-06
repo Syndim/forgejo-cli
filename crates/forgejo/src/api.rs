@@ -165,16 +165,16 @@ impl HttpTransport for ReqwestTransport {
                 )
             })
             .collect();
-        let body = response
-            .text()
+        let bytes = response
+            .bytes()
             .map_err(|error| ApiError::Transport(error.to_string()))?;
-        let bytes = body.as_bytes().to_vec();
+        let body = String::from_utf8_lossy(&bytes).into_owned();
 
         Ok(ApiResponse {
             status,
             headers,
             body,
-            bytes,
+            bytes: bytes.to_vec(),
         })
     }
 
@@ -214,16 +214,16 @@ impl HttpTransport for ReqwestTransport {
                 )
             })
             .collect();
-        let body = response
-            .text()
+        let bytes = response
+            .bytes()
             .map_err(|error| ApiError::Transport(error.to_string()))?;
-        let bytes = body.as_bytes().to_vec();
+        let body = String::from_utf8_lossy(&bytes).into_owned();
 
         Ok(ApiResponse {
             status,
             headers,
             body,
-            bytes,
+            bytes: bytes.to_vec(),
         })
     }
 }
@@ -1574,6 +1574,47 @@ pub struct ActionRunJob {
     pub steps: Option<Vec<ActionRunStep>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct JobLogOptions {
+    pub attempt: Option<i64>,
+    pub step: Option<i64>,
+    pub query: Option<String>,
+    pub case_insensitive: bool,
+    pub ndjson: bool,
+}
+
+impl JobLogOptions {
+    fn to_query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = self.attempt {
+            query.append_pair("attempt", &value.to_string());
+        }
+        if let Some(value) = self.step {
+            query.append_pair("step", &value.to_string());
+        }
+        if let Some(value) = self
+            .query
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("q", value);
+        }
+        if self.case_insensitive
+            && self
+                .query
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
+        {
+            query.append_pair("qi", "true");
+        }
+        if self.ndjson {
+            query.append_pair("format", "ndjson");
+        }
+
+        query.finish()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionRun {
     pub id: i64,
@@ -1809,6 +1850,56 @@ impl ForgejoClient {
 
     pub fn get_job(&self, owner: &str, repo: &str, job_id: i64) -> Result<ActionRunJob, ApiError> {
         self.get_json(&format!("/repos/{owner}/{repo}/actions/jobs/{job_id}"))
+    }
+
+    pub fn get_run_logs(&self, owner: &str, repo: &str, run_id: i64) -> Result<Vec<u8>, ApiError> {
+        let response = self.transport.send(ApiRequest {
+            method: Method::Get,
+            url: format!(
+                "{}/api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/logs",
+                self.base_url.trim_end_matches('/')
+            ),
+            headers: vec![("Accept".to_string(), "application/zip".to_string())],
+            body: None,
+        })?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        Ok(response.bytes)
+    }
+
+    pub fn get_job_logs(
+        &self,
+        owner: &str,
+        repo: &str,
+        job_id: i64,
+        options: &JobLogOptions,
+    ) -> Result<Vec<u8>, ApiError> {
+        let query = options.to_query();
+        let path = if query.is_empty() {
+            format!("/repos/{owner}/{repo}/actions/jobs/{job_id}/logs")
+        } else {
+            format!("/repos/{owner}/{repo}/actions/jobs/{job_id}/logs?{query}")
+        };
+        let accept = if options.ndjson {
+            "application/x-ndjson"
+        } else {
+            "text/plain"
+        };
+        let response = self.transport.send(ApiRequest {
+            method: Method::Get,
+            url: format!("{}/api/v1{path}", self.base_url.trim_end_matches('/')),
+            headers: vec![("Accept".to_string(), accept.to_string())],
+            body: None,
+        })?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        Ok(response.bytes)
     }
 
     pub fn list_run_artifacts(
@@ -2909,7 +3000,7 @@ mod tests {
             response(200, RUN_JSON),
             response(200, &format!("[{RUN_JOB_JSON}]")),
         ]));
-        let client = ForgejoClient::with_transport(auth(), transport);
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
 
         let files = client
             .list_workflow_files("owner", "repo", Some("main"))
@@ -2957,12 +3048,66 @@ mod tests {
     }
 
     #[test]
+    fn gets_run_and_job_logs() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, "binary-content"),
+            response(200, "build output"),
+            response(200, r#"{"time":"2026-01-01T00:00:01Z","content":"hello"}"#),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+
+        let logs = client.get_run_logs("owner", "repo", 1).unwrap();
+        assert_eq!(logs, b"binary-content");
+
+        let logs = client
+            .get_job_logs("owner", "repo", 1, &JobLogOptions::default())
+            .unwrap();
+        assert_eq!(logs, b"build output");
+
+        let options = JobLogOptions {
+            attempt: Some(2),
+            step: Some(1),
+            query: Some("error".to_string()),
+            case_insensitive: true,
+            ndjson: true,
+        };
+        let logs = client.get_job_logs("owner", "repo", 1, &options).unwrap();
+        assert!(String::from_utf8_lossy(&logs).contains("hello"));
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(
+            request.url,
+            "https://codeberg.org/api/v1/repos/owner/repo/actions/runs/1/logs"
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Accept" && value == "application/zip")
+        );
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(
+            request.url,
+            "https://codeberg.org/api/v1/repos/owner/repo/actions/jobs/1/logs"
+        );
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(
+            request.url,
+            "https://codeberg.org/api/v1/repos/owner/repo/actions/jobs/1/logs?attempt=2&step=1&q=error&qi=true&format=ndjson"
+        );
+    }
+
+    #[test]
     fn lists_and_downloads_run_artifacts() {
         let transport = Arc::new(MockTransport::new(vec![
             response(200, &format!("[{ARTIFACT_JSON}]")),
             response(200, "artifact-content"),
         ]));
-        let client = ForgejoClient::with_transport(auth(), transport);
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
 
         let artifacts = client.list_run_artifacts("owner", "repo", 1).unwrap();
         assert_eq!(artifacts.len(), 1);
@@ -3028,7 +3173,7 @@ mod tests {
             response(201, GPG_KEY_JSON),
             response(204, ""),
         ]));
-        let client = ForgejoClient::with_transport(auth(), transport);
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
 
         let organizations = client.list_organizations(1, 30).unwrap();
         assert_eq!(organizations.len(), 1);
@@ -3102,7 +3247,7 @@ mod tests {
             response(200, NOTIFICATION_JSON),
             response(205, &format!("[{NOTIFICATION_JSON}]")),
         ]));
-        let client = ForgejoClient::with_transport(auth(), transport);
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
 
         let user = client
             .api_request_with_headers(
@@ -3142,7 +3287,7 @@ mod tests {
             response(200, &format!("[{ISSUE_JSON}]")),
             response(200, &format!("[{ISSUE_JSON}]")),
         ]));
-        let client = ForgejoClient::with_transport(auth(), transport);
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
 
         let repos = client
             .search_repositories(&SearchRepoFilters::default(), 1, 30)

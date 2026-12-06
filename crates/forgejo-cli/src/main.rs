@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -7,8 +7,8 @@ use forgejo::api::{
     CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateLabelOption,
     CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
     DispatchWorkflowOption, EditIssueOption, EditLabelOption, EditPullRequestOption,
-    EditReleaseOption, EditRepoOption, ForgejoClient, GPGKey, Issue, IssueFilters, Label,
-    MergePullRequestOption, Method, NotificationFilters, NotificationThread, Organization,
+    EditReleaseOption, EditRepoOption, ForgejoClient, GPGKey, Issue, IssueFilters, JobLogOptions,
+    Label, MergePullRequestOption, Method, NotificationFilters, NotificationThread, Organization,
     PublicKey, PullRequest, PullRequestFilters, PullReview, Release, Repository,
     SearchIssueFilters, SearchRepoFilters, SetIssueLabelsOption, User,
 };
@@ -253,7 +253,7 @@ fn logout(host: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
 #[derive(Subcommand)]
@@ -3482,6 +3482,41 @@ enum RunSubcommand {
         #[arg(long)]
         json: bool,
     },
+    /// View or download workflow run logs.
+    Logs {
+        /// Workflow run ID.
+        run_id: i64,
+        /// View a single job log instead of downloading all run logs.
+        #[arg(long)]
+        job: Option<i64>,
+        /// Job attempt number.
+        #[arg(long)]
+        attempt: Option<i64>,
+        /// Job step number.
+        #[arg(long)]
+        step: Option<i64>,
+        /// Substring filter for job log lines.
+        #[arg(long)]
+        query: Option<String>,
+        /// Make the log query case-insensitive.
+        #[arg(long)]
+        ignore_case: bool,
+        /// Return job logs as NDJSON.
+        #[arg(long)]
+        ndjson: bool,
+        /// Output file or directory.
+        #[arg(long)]
+        output: Option<String>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
     /// Poll a workflow run until it reaches a terminal state.
     Watch {
         /// Workflow run ID.
@@ -3868,6 +3903,94 @@ fn run_view(
     } else {
         println!("{}", render_run(&run));
         println!("{}", render_run_jobs(&jobs));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_logs(
+    run_id: i64,
+    job: Option<i64>,
+    attempt: Option<i64>,
+    step: Option<i64>,
+    query: Option<String>,
+    ignore_case: bool,
+    ndjson: bool,
+    output: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    match job {
+        Some(job_id) => {
+            let options = JobLogOptions {
+                attempt,
+                step,
+                query,
+                case_insensitive: ignore_case,
+                ndjson,
+            };
+            let logs = client.get_job_logs(&owner, &repo, job_id, &options)?;
+
+            match output.map(std::path::PathBuf::from) {
+                Some(path) => {
+                    let destination = if path.is_dir() {
+                        path.join(format!("job-{job_id}.log"))
+                    } else {
+                        path
+                    };
+                    if let Some(parent) = destination
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                    {
+                        std::fs::create_dir_all(parent)
+                            .context("failed to create output directory")?;
+                    }
+                    std::fs::write(&destination, logs).context("failed to write job log")?;
+                    println!("Saved log to {}", destination.display());
+                }
+                None => {
+                    std::io::stdout()
+                        .write_all(&logs)
+                        .context("failed to write job log to stdout")?;
+                }
+            }
+        }
+        None => {
+            if attempt.is_some() || step.is_some() || query.is_some() || ignore_case || ndjson {
+                bail!("job log filters require --job");
+            }
+
+            let logs = client.get_run_logs(&owner, &repo, run_id)?;
+            let destination = output
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(format!("run-{run_id}-logs.zip")));
+            let destination = if destination.is_dir() {
+                destination.join(format!("run-{run_id}-logs.zip"))
+            } else {
+                destination
+            };
+
+            if let Some(parent) = destination
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent).context("failed to create output directory")?;
+            }
+            std::fs::write(&destination, logs).context("failed to write run log archive")?;
+            println!("Saved run logs to {}", destination.display());
+        }
     }
 
     Ok(())
@@ -6082,6 +6205,31 @@ fn main() -> anyhow::Result<()> {
                 web,
                 json,
             } => run_view(run_id, repository, remote, host, web, json),
+            RunSubcommand::Logs {
+                run_id,
+                job,
+                attempt,
+                step,
+                query,
+                ignore_case,
+                ndjson,
+                output,
+                repository,
+                remote,
+                host,
+            } => run_logs(
+                run_id,
+                job,
+                attempt,
+                step,
+                query,
+                ignore_case,
+                ndjson,
+                output,
+                repository,
+                remote,
+                host,
+            ),
             RunSubcommand::Watch {
                 run_id,
                 repository,
