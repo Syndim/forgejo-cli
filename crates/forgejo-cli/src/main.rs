@@ -1,7 +1,7 @@
 use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use forgejo::api::{
     ActionArtifact, ActionRun, ActionRunFilters, ActionRunJob, Attachment, Comment, Content,
     CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateLabelOption,
@@ -62,6 +62,18 @@ enum Command {
     Notification(NotificationCommand),
     /// Search Forgejo repositories, issues, and pull requests.
     Search(SearchCommand),
+    /// Manage Forgejo CLI configuration.
+    Config(ConfigCommand),
+    /// Manage command aliases.
+    Alias(AliasCommand),
+    /// Generate shell completion scripts.
+    Completion {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Open Forgejo pages in a browser.
+    Browse(BrowseCommand),
     /// Show assigned issues, pull requests, and notifications.
     Status {
         /// Print status as JSON.
@@ -102,6 +114,18 @@ enum AuthSubcommand {
     /// Remove the stored token for a Forgejo host.
     Logout {
         /// Forgejo base URL. Defaults to the active host.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Configure Git credential handling for Forgejo HTTPS remotes.
+    SetupGit {
+        /// Forgejo base URL. Defaults to the active host.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Emit a Git credential response.
+    Credential {
+        /// Forgejo base URL. Defaults to the credential protocol host.
         #[arg(long)]
         host: Option<String>,
     },
@@ -5202,6 +5226,389 @@ fn status_summary(json: bool, page: u32, limit: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum ConfigSubcommand {
+    /// Show a config value, or all values when omitted.
+    Get {
+        /// Config key.
+        key: Option<String>,
+    },
+    /// Set a config value.
+    Set {
+        /// Config key.
+        key: String,
+        /// Config value.
+        value: String,
+    },
+}
+
+#[derive(Args)]
+struct ConfigCommand {
+    #[command(subcommand)]
+    command: ConfigSubcommand,
+}
+
+#[derive(Subcommand)]
+enum AliasSubcommand {
+    /// Add or replace an alias.
+    Add {
+        /// Alias name.
+        alias: String,
+        /// Command to run.
+        command: Vec<String>,
+    },
+    /// List aliases.
+    List,
+    /// Remove an alias.
+    Remove {
+        /// Alias name.
+        alias: String,
+    },
+}
+
+#[derive(Args)]
+struct AliasCommand {
+    #[command(subcommand)]
+    command: AliasSubcommand,
+}
+
+#[derive(Subcommand)]
+enum BrowseSubcommand {
+    /// Open a repository.
+    Repository {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Open an issue.
+    Issue {
+        /// Issue number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Open a pull request.
+    PullRequest {
+        /// Pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Open a release.
+    Release {
+        /// Release tag.
+        tag: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Open Actions.
+    Actions {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Open an organization.
+    Organization {
+        /// Organization name.
+        organization: String,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct BrowseCommand {
+    #[command(subcommand)]
+    command: BrowseSubcommand,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+}
+
+fn config_get(key: Option<String>) -> anyhow::Result<()> {
+    let config = forgejo::config::Config::load_default()?;
+    match key {
+        Some(key) => match config.get_setting(&key) {
+            Some(value) => println!("{value}"),
+            None => bail!("config key {key} is not set"),
+        },
+        None => {
+            for (key, value) in &config.settings {
+                println!("{key}={value}");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn config_set(key: String, value: String) -> anyhow::Result<()> {
+    let mut config = forgejo::config::Config::load_default()?;
+    config.set_setting(&key, &value);
+    config.save()?;
+    println!("Set {key}");
+    Ok(())
+}
+
+fn alias_add(alias: String, command: Vec<String>) -> anyhow::Result<()> {
+    if command.is_empty() {
+        bail!("an alias command is required");
+    }
+
+    let mut config = forgejo::config::Config::load_default()?;
+    config.set_alias(&alias, &command.join(" "));
+    config.save()?;
+    println!("Set alias {alias}");
+    Ok(())
+}
+
+fn alias_list() -> anyhow::Result<()> {
+    let config = forgejo::config::Config::load_default()?;
+    if config.aliases.is_empty() {
+        println!("No aliases configured.");
+        return Ok(());
+    }
+
+    for (alias, command) in &config.aliases {
+        println!("{alias} = {command}");
+    }
+
+    Ok(())
+}
+
+fn alias_remove(alias: String) -> anyhow::Result<()> {
+    let mut config = forgejo::config::Config::load_default()?;
+    if !config.remove_alias(&alias) {
+        bail!("alias {alias} was not found");
+    }
+
+    config.save()?;
+    println!("Removed alias {alias}");
+    Ok(())
+}
+
+fn completion(shell: Shell) -> anyhow::Result<()> {
+    let mut command = Cli::command();
+    let name = command.get_name().to_string();
+    match shell {
+        Shell::Bash => clap_complete::generate(
+            clap_complete::shells::Shell::Bash,
+            &mut command,
+            name,
+            &mut std::io::stdout(),
+        ),
+        Shell::Zsh => clap_complete::generate(
+            clap_complete::shells::Shell::Zsh,
+            &mut command,
+            name,
+            &mut std::io::stdout(),
+        ),
+        Shell::Fish => clap_complete::generate(
+            clap_complete::shells::Shell::Fish,
+            &mut command,
+            name,
+            &mut std::io::stdout(),
+        ),
+        Shell::Powershell => clap_complete::generate(
+            clap_complete::shells::Shell::PowerShell,
+            &mut command,
+            name,
+            &mut std::io::stdout(),
+        ),
+    }
+
+    Ok(())
+}
+
+fn browse_repository(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let context = resolve_context(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let url = format!("{}/{}/{}", context.host, context.owner, context.repo);
+    open_url(&url)
+}
+
+fn browse_issue(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let context = resolve_context(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let url = format!(
+        "{}/{}/{}/issues/{number}",
+        context.host, context.owner, context.repo
+    );
+    open_url(&url)
+}
+
+fn browse_pr(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let context = resolve_context(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let url = format!(
+        "{}/{}/{}/pulls/{number}",
+        context.host, context.owner, context.repo
+    );
+    open_url(&url)
+}
+
+fn browse_release(
+    tag: String,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let context = resolve_context(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let url = format!(
+        "{}/{}/{}/releases/tag/{tag}",
+        context.host, context.owner, context.repo
+    );
+    open_url(&url)
+}
+
+fn browse_actions(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let context = resolve_context(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let url = format!(
+        "{}/{}/{}/actions",
+        context.host, context.owner, context.repo
+    );
+    open_url(&url)
+}
+
+fn browse_organization(
+    organization: String,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let url = format!("{}/{organization}", client.base_url());
+    open_url(&url)
+}
+
+fn auth_setup_git(host: Option<String>) -> anyhow::Result<()> {
+    let store = AuthStore::load_default()?;
+    let host = host
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| environment_value("FORGEJO_HOST"))
+        .or_else(|| store.active_host().map(str::to_string))
+        .context("no Forgejo host was provided and no active host is configured")?;
+    let host = normalize_host(&host)?;
+
+    let helper = format!("!forgejo auth credential --host {host}");
+    let mut command = ProcessCommand::new("git");
+    command
+        .args(["config", "--global", "--replace-all"])
+        .arg(format!("credential.{host}.helper"))
+        .arg(&helper);
+    let status = command.status().context("failed to update Git config")?;
+    if !status.success() {
+        bail!("git config exited with {status}");
+    }
+
+    let mut command = ProcessCommand::new("git");
+    command
+        .args(["config", "--global", "--replace-all"])
+        .arg(format!("credential.{host}.username"))
+        .arg("forgejo-cli");
+    let status = command.status().context("failed to update Git config")?;
+    if !status.success() {
+        bail!("git config exited with {status}");
+    }
+
+    println!("Configured Git credential helper for {host}");
+    Ok(())
+}
+
+fn auth_credential(host: Option<String>) -> anyhow::Result<()> {
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .context("failed to read Git credential protocol input")?;
+    let fields = input
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect::<std::collections::HashMap<_, _>>();
+
+    let store = AuthStore::load_default()?;
+    let host = fields
+        .get("host")
+        .map(|value| value.to_string())
+        .or(host)
+        .or_else(|| store.active_host().map(str::to_string))
+        .context("no Git credential host was provided")?;
+    let host = normalize_host(&host)?;
+    if let Some(protocol) = fields.get("protocol")
+        && *protocol != "https"
+    {
+        bail!("Forgejo credential helper only supports HTTPS");
+    }
+
+    let auth = forgejo::auth::resolve_auth(
+        store.config(),
+        Some(&host),
+        None,
+        environment_value("FORGEJO_HOST").as_deref(),
+        environment_value("FORGEJO_TOKEN").as_deref(),
+    )?;
+
+    println!("protocol=https");
+    println!("host={}", auth.host);
+    println!("username=forgejo-cli");
+    println!("password={}", auth.token.as_str());
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -5210,6 +5617,8 @@ fn main() -> anyhow::Result<()> {
             AuthSubcommand::Login { host, token } => login(host, token),
             AuthSubcommand::Status { host } => status(host),
             AuthSubcommand::Logout { host } => logout(host),
+            AuthSubcommand::SetupGit { host } => auth_setup_git(host),
+            AuthSubcommand::Credential { host } => auth_credential(host),
         },
         Command::Issue(issue) => match issue.command {
             IssueSubcommand::List {
@@ -5900,6 +6309,51 @@ fn main() -> anyhow::Result<()> {
             ),
         },
         Command::Status { json, page, limit } => status_summary(json, page, limit),
+        Command::Config(config) => match config.command {
+            ConfigSubcommand::Get { key } => config_get(key),
+            ConfigSubcommand::Set { key, value } => config_set(key, value),
+        },
+        Command::Alias(alias) => match alias.command {
+            AliasSubcommand::Add { alias, command } => alias_add(alias, command),
+            AliasSubcommand::List => alias_list(),
+            AliasSubcommand::Remove { alias } => alias_remove(alias),
+        },
+        Command::Completion { shell } => completion(shell),
+        Command::Browse(browse) => match browse.command {
+            BrowseSubcommand::Repository {
+                repository,
+                remote,
+                host,
+            } => browse_repository(repository, remote, host),
+            BrowseSubcommand::Issue {
+                number,
+                repository,
+                remote,
+                host,
+            } => browse_issue(number, repository, remote, host),
+            BrowseSubcommand::PullRequest {
+                number,
+                repository,
+                remote,
+                host,
+            } => browse_pr(number, repository, remote, host),
+            BrowseSubcommand::Release {
+                tag,
+                repository,
+                remote,
+                host,
+            } => browse_release(tag, repository, remote, host),
+            BrowseSubcommand::Actions {
+                repository,
+                remote,
+                host,
+            } => browse_actions(repository, remote, host),
+            BrowseSubcommand::Organization {
+                organization,
+                remote,
+                host,
+            } => browse_organization(organization, remote, host),
+        },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
