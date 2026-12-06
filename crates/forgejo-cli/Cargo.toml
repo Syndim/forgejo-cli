@@ -1,0 +1,15 @@
+[package]
+name = "forgejo-cli"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "Command-line client for Forgejo"
+
+[[bin]]
+name = "forgejo"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+forgejo-cli-core = { path = "../forgejo-cli-core" }

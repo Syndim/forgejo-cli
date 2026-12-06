@@ -1,6 +1,9 @@
-[package]
-name = "forgejo-cli"
+[workspace]
+resolver = "2"
+members = ["crates/forgejo-cli", "crates/forgejo-cli-core"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-
-[dependencies]
+repository = "https://github.com/Syndim/forgejo-cli"
+license = "MIT"
