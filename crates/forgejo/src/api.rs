@@ -328,10 +328,11 @@ impl ForgejoClient {
         Ok(url)
     }
 
-    fn send_request(
+    fn send_request_with_headers(
         &self,
         method: Method,
         path: &str,
+        extra_headers: &[(String, String)],
         body: Option<String>,
     ) -> Result<ApiResponse, ApiError> {
         let url = self.build_url(path)?;
@@ -346,6 +347,8 @@ impl ForgejoClient {
         if body.is_some() {
             headers.push(("Content-Type".to_string(), "application/json".to_string()));
         }
+
+        headers.extend(extra_headers.iter().cloned());
 
         self.transport.send(ApiRequest {
             method,
@@ -368,7 +371,7 @@ impl ForgejoClient {
             .map(serde_json::to_string)
             .transpose()?
             .filter(|body| !body.trim().is_empty());
-        let response = self.send_request(method, path, body)?;
+        let response = self.send_request_with_headers(method, path, &[], body)?;
 
         if !response.is_success() {
             return Err(error_from_response(&response));
@@ -2032,6 +2035,312 @@ impl ForgejoClient {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationSubject {
+    pub title: String,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub html_url: Option<String>,
+    #[serde(default)]
+    pub latest_comment_url: Option<String>,
+    #[serde(default)]
+    pub latest_comment_html_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationThread {
+    pub id: i64,
+    pub unread: bool,
+    pub pinned: bool,
+    pub subject: NotificationSubject,
+    #[serde(default)]
+    pub repository: Option<Repository>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NotificationFilters {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subject_types: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+
+impl NotificationFilters {
+    pub fn to_query(&self, all: bool) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("all", if all { "true" } else { "false" });
+        if !self.status_types.is_empty() {
+            query.append_pair("status-types", &self.status_types.join(","));
+        }
+        if !self.subject_types.is_empty() {
+            query.append_pair("subject-type", &self.subject_types.join(","));
+        }
+        for (name, value) in [
+            ("since", self.since.as_deref()),
+            ("before", self.before.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+
+        query.finish()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchIssueFilters {
+    pub state: Option<String>,
+    pub labels: Vec<String>,
+    pub milestones: Vec<String>,
+    pub search: Option<String>,
+    pub issue_type: Option<String>,
+    pub since: Option<String>,
+    pub before: Option<String>,
+    pub assigned: bool,
+    pub created: bool,
+    pub mentioned: bool,
+    pub review_requested: bool,
+    pub reviewed: bool,
+    pub owner: Option<String>,
+    pub sort: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchRepoFilters {
+    pub query: Option<String>,
+    pub topic: Option<bool>,
+    pub include_description: Option<bool>,
+    pub private: Option<bool>,
+    pub archived: Option<bool>,
+    pub fork: Option<bool>,
+    pub template: Option<bool>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepoSearchResults {
+    pub ok: bool,
+    pub data: Vec<Repository>,
+}
+
+impl ForgejoClient {
+    pub fn api_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.request(method, path, body)
+    }
+
+    pub fn api_request_with_headers(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let body = body
+            .map(serde_json::to_string)
+            .transpose()?
+            .filter(|body| !body.trim().is_empty());
+        let response = self.send_request_with_headers(method, path, headers, body)?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        response.json()
+    }
+
+    pub fn count_new_notifications(&self) -> Result<i64, ApiError> {
+        let response: serde_json::Value = self.get_json("/notifications/new")?;
+        Ok(response
+            .get("new")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0))
+    }
+
+    pub fn list_notifications(
+        &self,
+        filters: &NotificationFilters,
+        all: bool,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<NotificationThread>, ApiError> {
+        let query = filters.to_query(all);
+        self.get_page(&format!("/notifications?{query}"), page, per_page)
+    }
+
+    pub fn get_notification(&self, id: i64) -> Result<NotificationThread, ApiError> {
+        self.get_json(&format!("/notifications/threads/{id}"))
+    }
+
+    pub fn mark_notifications(
+        &self,
+        last_read_at: Option<&str>,
+        all: bool,
+        status_types: &[String],
+        to_status: &str,
+    ) -> Result<Vec<NotificationThread>, ApiError> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(last_read_at) = last_read_at.filter(|value| !value.trim().is_empty()) {
+            query.append_pair("last_read_at", last_read_at);
+        }
+        query.append_pair("all", if all { "true" } else { "false" });
+        if !status_types.is_empty() {
+            query.append_pair("status-types", &status_types.join(","));
+        }
+        query.append_pair("to-status", to_status);
+
+        self.request(
+            Method::Put,
+            &format!("/notifications?{}", query.finish()),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn mark_notification(
+        &self,
+        id: i64,
+        to_status: &str,
+    ) -> Result<NotificationThread, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/notifications/threads/{id}?to-status={to_status}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn search_repositories(
+        &self,
+        filters: &SearchRepoFilters,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Repository>, ApiError> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = filters
+            .query
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("q", value);
+        }
+        if let Some(value) = filters.topic {
+            query.append_pair("topic", if value { "true" } else { "false" });
+        }
+        if let Some(value) = filters.include_description {
+            query.append_pair("includeDesc", if value { "true" } else { "false" });
+        }
+        if let Some(value) = filters.private {
+            query.append_pair("is_private", if value { "true" } else { "false" });
+        }
+        if let Some(value) = filters.archived {
+            query.append_pair("archived", if value { "true" } else { "false" });
+        }
+        if let Some(value) = filters.fork {
+            query.append_pair("fork", if value { "true" } else { "false" });
+        }
+        if let Some(value) = filters.template {
+            query.append_pair("template", if value { "true" } else { "false" });
+        }
+        for (name, value) in [
+            ("sort", filters.sort.as_deref()),
+            ("order", filters.order.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+        query.append_pair("page", &page.to_string());
+        query.append_pair("limit", &per_page.to_string());
+
+        let response: RepoSearchResults =
+            self.get_json(&format!("/repos/search?{}", query.finish()))?;
+        Ok(response.data)
+    }
+
+    pub fn search_issues(
+        &self,
+        filters: &SearchIssueFilters,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Issue>, ApiError> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = filters
+            .state
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("state", value);
+        }
+        if !filters.labels.is_empty() {
+            query.append_pair("labels", &filters.labels.join(","));
+        }
+        if !filters.milestones.is_empty() {
+            query.append_pair("milestones", &filters.milestones.join(","));
+        }
+        if let Some(value) = filters
+            .search
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("q", value);
+        }
+        if let Some(value) = filters
+            .issue_type
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("type", value);
+        }
+        for (name, value) in [
+            ("since", filters.since.as_deref()),
+            ("before", filters.before.as_deref()),
+            ("owner", filters.owner.as_deref()),
+            ("sort", filters.sort.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+        if filters.assigned {
+            query.append_pair("assigned", "true");
+        }
+        if filters.created {
+            query.append_pair("created", "true");
+        }
+        if filters.mentioned {
+            query.append_pair("mentioned", "true");
+        }
+        if filters.review_requested {
+            query.append_pair("review_requested", "true");
+        }
+        if filters.reviewed {
+            query.append_pair("reviewed", "true");
+        }
+        query.append_pair("page", &page.to_string());
+        query.append_pair("limit", &per_page.to_string());
+
+        self.get_json(&format!("/repos/issues/search?{}", query.finish()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -2766,6 +3075,105 @@ mod tests {
         assert_eq!(gpg_key.key_id, "ABCDEF01");
 
         client.delete_gpg_key(1).unwrap();
+    }
+
+    const NOTIFICATION_JSON: &str = r##"{
+        "id": 1,
+        "unread": true,
+        "pinned": false,
+        "repository": {"id": 1, "owner": {"id": 1, "login": "owner"}, "name": "repo", "full_name": "owner/repo", "html_url": "https://codeberg.org/owner/repo"},
+        "subject": {
+            "title": "Test issue",
+            "state": "open",
+            "type": "Issue",
+            "url": "https://codeberg.org/api/v1/repos/owner/repo/issues/1",
+            "html_url": "https://codeberg.org/owner/repo/issues/1"
+        },
+        "updated_at": "2026-01-01T00:00:00Z",
+        "url": "https://codeberg.org/api/v1/notifications/threads/1"
+    }"##;
+
+    #[test]
+    fn calls_generic_api_and_manages_notifications() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, USER_JSON),
+            response(200, &format!("[{NOTIFICATION_JSON}]")),
+            response(200, NOTIFICATION_JSON),
+            response(200, NOTIFICATION_JSON),
+            response(205, &format!("[{NOTIFICATION_JSON}]")),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport);
+
+        let user = client
+            .api_request_with_headers(
+                Method::Get,
+                "/user",
+                &[("X-Test".to_string(), "value".to_string())],
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            user.get("login").and_then(serde_json::Value::as_str),
+            Some("octocat")
+        );
+
+        let filters = NotificationFilters {
+            status_types: vec!["unread".to_string()],
+            ..Default::default()
+        };
+        let notifications = client.list_notifications(&filters, false, 1, 30).unwrap();
+        assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].subject.title, "Test issue");
+
+        let notification = client.get_notification(1).unwrap();
+        assert!(notification.unread);
+
+        let notification = client.mark_notification(1, "read").unwrap();
+        assert_eq!(notification.id, 1);
+
+        let notifications = client.mark_notifications(None, true, &[], "read").unwrap();
+        assert_eq!(notifications.len(), 1);
+    }
+
+    #[test]
+    fn searches_repositories_issues_and_pull_requests() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, &format!(r#"{{"ok":true,"data":[{REPO_JSON}]}}"#)),
+            response(200, &format!("[{ISSUE_JSON}]")),
+            response(200, &format!("[{ISSUE_JSON}]")),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport);
+
+        let repos = client
+            .search_repositories(&SearchRepoFilters::default(), 1, 30)
+            .unwrap();
+        assert_eq!(repos.len(), 1);
+
+        let issues = client
+            .search_issues(
+                &SearchIssueFilters {
+                    issue_type: Some("issues".to_string()),
+                    assigned: true,
+                    ..Default::default()
+                },
+                1,
+                30,
+            )
+            .unwrap();
+        assert_eq!(issues.len(), 1);
+
+        let prs = client
+            .search_issues(
+                &SearchIssueFilters {
+                    issue_type: Some("pulls".to_string()),
+                    review_requested: true,
+                    ..Default::default()
+                },
+                1,
+                30,
+            )
+            .unwrap();
+        assert_eq!(prs.len(), 1);
     }
 
     #[test]
