@@ -453,8 +453,142 @@ pub struct Release {
     pub html_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateRepoOption {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_init: Option<bool>,
+}
+
+impl CreateRepoOption {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: None,
+            private: None,
+            default_branch: None,
+            auto_init: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditRepoOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateForkOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+}
+
+impl ForgejoClient {
+    pub fn get_repository(&self, owner: &str, repo: &str) -> Result<Repository, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}"))
+    }
+
+    pub fn list_authenticated_repositories(
+        &self,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Repository>, ApiError> {
+        self.get_page("/user/repos", page, per_page)
+    }
+
+    pub fn list_user_repositories(
+        &self,
+        owner: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Repository>, ApiError> {
+        self.get_page(&format!("/users/{owner}/repos"), page, per_page)
+    }
+
+    pub fn list_org_repositories(
+        &self,
+        owner: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Repository>, ApiError> {
+        self.get_page(&format!("/orgs/{owner}/repos"), page, per_page)
+    }
+
+    pub fn list_repositories(
+        &self,
+        owner: Option<&str>,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Repository>, ApiError> {
+        match owner {
+            None => self.list_authenticated_repositories(page, per_page),
+            Some(owner) => match self.list_user_repositories(owner, page, per_page) {
+                Err(ApiError::NotFound) => self.list_org_repositories(owner, page, per_page),
+                result => result,
+            },
+        }
+    }
+
+    pub fn create_repository(
+        &self,
+        owner: Option<&str>,
+        payload: &CreateRepoOption,
+    ) -> Result<Repository, ApiError> {
+        match owner {
+            Some(owner) => {
+                self.request(Method::Post, &format!("/orgs/{owner}/repos"), Some(payload))
+            }
+            None => self.request(Method::Post, "/user/repos", Some(payload)),
+        }
+    }
+
+    pub fn fork_repository(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: Option<&CreateForkOption>,
+    ) -> Result<Repository, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/forks"),
+            payload,
+        )
+    }
+
+    pub fn edit_repository(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &EditRepoOption,
+    ) -> Result<Repository, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}"),
+            Some(payload),
+        )
+    }
+
+    pub fn delete_repository(&self, owner: &str, repo: &str) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}"),
+            None::<&serde_json::Value>,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use super::*;
@@ -462,14 +596,14 @@ mod tests {
 
     struct MockTransport {
         requests: Mutex<Vec<ApiRequest>>,
-        responses: Mutex<Vec<ApiResponse>>,
+        responses: Mutex<VecDeque<ApiResponse>>,
     }
 
     impl MockTransport {
         fn new(responses: Vec<ApiResponse>) -> Self {
             Self {
                 requests: Mutex::new(Vec::new()),
-                responses: Mutex::new(responses),
+                responses: Mutex::new(responses.into()),
             }
         }
     }
@@ -480,7 +614,7 @@ mod tests {
             self.responses
                 .lock()
                 .unwrap()
-                .pop()
+                .pop_front()
                 .ok_or_else(|| ApiError::Transport("missing mock response".to_string()))
         }
     }
@@ -578,6 +712,164 @@ mod tests {
         );
     }
 
+    const REPO_JSON: &str = r##"{
+        "id": 1,
+        "owner": {
+            "id": 1,
+            "login": "owner",
+            "full_name": "Owner",
+            "avatar_url": "https://codeberg.org/avatars/owner",
+            "html_url": "https://codeberg.org/owner"
+        },
+        "name": "repo",
+        "full_name": "owner/repo",
+        "private": false,
+        "fork": false,
+        "archived": false,
+        "description": "Test repository",
+        "default_branch": "main",
+        "html_url": "https://codeberg.org/owner/repo",
+        "clone_url": "https://codeberg.org/owner/repo.git",
+        "ssh_url": "git@codeberg.org:owner/repo.git"
+    }"##;
+
+    #[test]
+    fn gets_and_lists_repositories() {
+        let transport = Arc::new(MockTransport::new(vec![response(200, REPO_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let repo = client.get_repository("owner", "repo").unwrap();
+
+        assert_eq!(repo.full_name, "owner/repo");
+        assert_eq!(repo.owner.login.as_deref(), Some("owner"));
+        assert_eq!(
+            repo.clone_url.as_deref(),
+            Some("https://codeberg.org/owner/repo.git")
+        );
+        assert_eq!(
+            repo.ssh_url.as_deref(),
+            Some("git@codeberg.org:owner/repo.git")
+        );
+    }
+
+    #[test]
+    fn lists_repositories_for_users_and_organizations() {
+        let transport = Arc::new(MockTransport::new(vec![response(
+            200,
+            &format!("[{REPO_JSON}]"),
+        )]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let repos = client.list_repositories(Some("owner"), 1, 30).unwrap();
+        assert_eq!(repos.len(), 1);
+
+        let transport = Arc::new(MockTransport::new(vec![
+            response(404, r#"{"message":"not found"}"#),
+            response(200, &format!("[{REPO_JSON}]")),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let repos = client.list_repositories(Some("group"), 1, 30).unwrap();
+        assert_eq!(repos.len(), 1);
+
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/users/group/repos?page=1&limit=30"
+        );
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/orgs/group/repos?page=1&limit=30"
+        );
+    }
+
+    #[test]
+    fn creates_personal_repository() {
+        let transport = Arc::new(MockTransport::new(vec![response(201, REPO_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = CreateRepoOption {
+            name: "repo".to_string(),
+            description: Some("Test repository".to_string()),
+            private: Some(false),
+            default_branch: Some("main".to_string()),
+            auto_init: Some(true),
+        };
+
+        let repo = client.create_repository(None, &payload).unwrap();
+        assert_eq!(repo.full_name, "owner/repo");
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(request.url, "https://codeberg.org/api/v1/user/repos");
+        assert!(
+            request
+                .body
+                .as_deref()
+                .unwrap()
+                .contains(r##""name":"repo""##)
+        );
+    }
+
+    #[test]
+    fn creates_organization_repository() {
+        let transport = Arc::new(MockTransport::new(vec![response(201, REPO_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = CreateRepoOption::new("repo");
+
+        client.create_repository(Some("group"), &payload).unwrap();
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(request.url, "https://codeberg.org/api/v1/orgs/group/repos");
+    }
+
+    #[test]
+    fn forks_repository() {
+        let transport = Arc::new(MockTransport::new(vec![response(202, REPO_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = CreateForkOption {
+            name: Some("forked".to_string()),
+            organization: None,
+        };
+
+        let fork = client
+            .fork_repository("owner", "repo", Some(&payload))
+            .unwrap();
+        assert_eq!(fork.name, "repo");
+
+        let request = transport.requests.lock().unwrap().remove(0);
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://codeberg.org/api/v1/repos/owner/repo/forks"
+        );
+        assert!(request.body.as_deref().unwrap().contains("forked"));
+    }
+
+    #[test]
+    fn edits_and_deletes_repository() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, REPO_JSON),
+            response(204, ""),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = EditRepoOption {
+            archived: Some(true),
+        };
+
+        let repo = client.edit_repository("owner", "repo", &payload).unwrap();
+        assert!(!repo.archived.unwrap_or(true));
+
+        client.delete_repository("owner", "repo").unwrap();
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].method, Method::Patch);
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/repos/owner/repo"
+        );
+        assert_eq!(requests[1].method, Method::Delete);
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/repos/owner/repo"
+        );
+    }
+
     #[test]
     fn maps_error_statuses() {
         for (status, expected) in [
@@ -633,9 +925,9 @@ mod tests {
     #[test]
     fn paginates_until_empty_page() {
         let transport = Arc::new(MockTransport::new(vec![
-            response(200, "[]"),
-            response(200, r##"[{"id":2,"name":"second","color":"#ff0000"}]"##),
             response(200, r##"[{"id":1,"name":"first","color":"#00ff00"}]"##),
+            response(200, r##"[{"id":2,"name":"second","color":"#ff0000"}]"##),
+            response(200, "[]"),
         ]));
         let client = ForgejoClient::with_transport(auth(), transport.clone());
 

@@ -15,3 +15,4 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1.0.105"
 rpassword = "7.5.5"
 forgejo = { path = "../forgejo" }
+serde_json = "1.0.154"
