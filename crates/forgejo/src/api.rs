@@ -65,6 +65,7 @@ pub struct ApiResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub bytes: Vec<u8>,
 }
 
 impl ApiResponse {
@@ -92,6 +93,12 @@ impl ApiResponse {
 
 pub trait HttpTransport: Send + Sync {
     fn send(&self, request: ApiRequest) -> Result<ApiResponse, ApiError>;
+
+    fn send_multipart(
+        &self,
+        request: ApiRequest,
+        file_path: &std::path::Path,
+    ) -> Result<ApiResponse, ApiError>;
 }
 
 #[derive(Debug)]
@@ -161,11 +168,62 @@ impl HttpTransport for ReqwestTransport {
         let body = response
             .text()
             .map_err(|error| ApiError::Transport(error.to_string()))?;
+        let bytes = body.as_bytes().to_vec();
 
         Ok(ApiResponse {
             status,
             headers,
             body,
+            bytes,
+        })
+    }
+
+    fn send_multipart(
+        &self,
+        request: ApiRequest,
+        file_path: &std::path::Path,
+    ) -> Result<ApiResponse, ApiError> {
+        let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+        let mut request_builder = self
+            .client
+            .request(method, &request.url)
+            .header("User-Agent", format!("forgejo-cli/{VERSION}"))
+            .header("Accept", "application/json");
+
+        for (name, value) in &request.headers {
+            request_builder = request_builder.header(name.as_str(), value.as_str());
+        }
+
+        let part = reqwest::blocking::multipart::Part::file(file_path)
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+        let form = reqwest::blocking::multipart::Form::new().part("attachment", part);
+        let response = request_builder
+            .multipart(form)
+            .send()
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+        let body = response
+            .text()
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+        let bytes = body.as_bytes().to_vec();
+
+        Ok(ApiResponse {
+            status,
+            headers,
+            body,
+            bytes,
         })
     }
 }
@@ -827,6 +885,14 @@ pub struct Attachment {
     pub name: String,
     pub size: Option<i64>,
     pub browser_download_url: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub download_count: Option<i64>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub uuid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -841,6 +907,55 @@ pub struct Release {
     pub published_at: Option<String>,
     pub assets: Option<Vec<Attachment>>,
     pub html_url: Option<String>,
+    #[serde(default)]
+    pub author: Option<User>,
+    #[serde(default)]
+    pub target_commitish: Option<String>,
+    #[serde(default)]
+    pub upload_url: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub tarball_url: Option<String>,
+    #[serde(default)]
+    pub zipball_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CreateReleaseOption {
+    pub tag_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prerelease: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_commitish: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EditReleaseOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prerelease: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_commitish: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EditAttachmentOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1156,6 +1271,161 @@ impl ForgejoClient {
     }
 }
 
+impl ForgejoClient {
+    pub fn list_releases(
+        &self,
+        owner: &str,
+        repo: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Release>, ApiError> {
+        self.get_page(&format!("/repos/{owner}/{repo}/releases"), page, per_page)
+    }
+
+    pub fn get_release(&self, owner: &str, repo: &str, id: i64) -> Result<Release, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/releases/{id}"))
+    }
+
+    pub fn get_latest_release(&self, owner: &str, repo: &str) -> Result<Release, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/releases/latest"))
+    }
+
+    pub fn get_release_by_tag(
+        &self,
+        owner: &str,
+        repo: &str,
+        tag: &str,
+    ) -> Result<Release, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/releases/tags/{tag}"))
+    }
+
+    pub fn create_release(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreateReleaseOption,
+    ) -> Result<Release, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/releases"),
+            Some(payload),
+        )
+    }
+
+    pub fn edit_release(
+        &self,
+        owner: &str,
+        repo: &str,
+        id: i64,
+        payload: &EditReleaseOption,
+    ) -> Result<Release, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/releases/{id}"),
+            Some(payload),
+        )
+    }
+
+    pub fn delete_release(&self, owner: &str, repo: &str, id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/releases/{id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn list_release_assets(
+        &self,
+        owner: &str,
+        repo: &str,
+        release_id: i64,
+    ) -> Result<Vec<Attachment>, ApiError> {
+        self.get_json(&format!(
+            "/repos/{owner}/{repo}/releases/{release_id}/assets"
+        ))
+    }
+
+    pub fn upload_release_asset(
+        &self,
+        owner: &str,
+        repo: &str,
+        release_id: i64,
+        file_path: &std::path::Path,
+        file_name: &str,
+    ) -> Result<Attachment, ApiError> {
+        let url = format!(
+            "{}/api/v1/repos/{owner}/{repo}/releases/{release_id}/assets?name={}",
+            self.base_url.trim_end_matches('/'),
+            url::form_urlencoded::byte_serialize(file_name.as_bytes()).collect::<String>()
+        );
+        let response = self.transport.send_multipart(
+            ApiRequest {
+                method: Method::Post,
+                url,
+                headers: vec![],
+                body: None,
+            },
+            file_path,
+        )?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        response.json()
+    }
+
+    pub fn delete_release_asset(
+        &self,
+        owner: &str,
+        repo: &str,
+        release_id: i64,
+        attachment_id: i64,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/releases/{release_id}/assets/{attachment_id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn edit_release_asset(
+        &self,
+        owner: &str,
+        repo: &str,
+        release_id: i64,
+        attachment_id: i64,
+        payload: &EditAttachmentOption,
+    ) -> Result<Attachment, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/releases/{release_id}/assets/{attachment_id}"),
+            Some(payload),
+        )
+    }
+
+    pub fn download_release_asset(
+        &self,
+        attachment: &Attachment,
+        destination: &std::path::Path,
+    ) -> Result<(), ApiError> {
+        let response = self.transport.send(ApiRequest {
+            method: Method::Get,
+            url: attachment.browser_download_url.clone(),
+            headers: vec![("Accept".to_string(), "application/octet-stream".to_string())],
+            body: None,
+        })?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        std::fs::write(destination, response.bytes)
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1187,6 +1457,14 @@ mod tests {
                 .pop_front()
                 .ok_or_else(|| ApiError::Transport("missing mock response".to_string()))
         }
+
+        fn send_multipart(
+            &self,
+            request: ApiRequest,
+            _file_path: &std::path::Path,
+        ) -> Result<ApiResponse, ApiError> {
+            self.send(request)
+        }
     }
 
     fn auth() -> ResolvedAuth {
@@ -1205,6 +1483,7 @@ mod tests {
             status,
             headers: vec![],
             body: body.to_string(),
+            bytes: body.as_bytes().to_vec(),
         }
     }
 
@@ -1573,6 +1852,125 @@ mod tests {
             .list_pull_requests("owner", "repo", &filters, 1, 30)
             .unwrap();
         assert_eq!(prs.len(), 1);
+    }
+
+    const RELEASE_JSON: &str = r##"{
+        "id": 1,
+        "tag_name": "v1.0.0",
+        "name": "v1.0.0",
+        "body": "First release",
+        "draft": false,
+        "prerelease": false,
+        "created_at": "2026-01-01T00:00:00Z",
+        "published_at": "2026-01-01T00:00:00Z",
+        "assets": [
+            {
+                "id": 1,
+                "name": "binary.zip",
+                "size": 1234,
+                "browser_download_url": "https://codeberg.org/owner/repo/releases/download/v1.0.0/binary.zip",
+                "download_count": 0,
+                "kind": "attachment"
+            }
+        ],
+        "html_url": "https://codeberg.org/owner/repo/releases/tag/v1.0.0",
+        "target_commitish": "main",
+        "url": "https://codeberg.org/api/v1/repos/owner/repo/releases/1"
+    }"##;
+
+    const ATTACHMENT_JSON: &str = r##"{
+        "id": 1,
+        "name": "binary.zip",
+        "size": 1234,
+        "browser_download_url": "https://codeberg.org/owner/repo/releases/download/v1.0.0/binary.zip",
+        "download_count": 0,
+        "kind": "attachment"
+    }"##;
+
+    #[test]
+    fn gets_creates_edits_and_deletes_releases() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, RELEASE_JSON),
+            response(201, RELEASE_JSON),
+            response(200, RELEASE_JSON),
+            response(204, ""),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+
+        let release = client
+            .get_release_by_tag("owner", "repo", "v1.0.0")
+            .unwrap();
+        assert_eq!(release.id, 1);
+        assert_eq!(release.tag_name, "v1.0.0");
+        assert_eq!(release.assets.as_ref().unwrap().len(), 1);
+        assert_eq!(release.target_commitish.as_deref(), Some("main"));
+
+        let payload = CreateReleaseOption {
+            tag_name: "v1.0.0".to_string(),
+            name: Some("v1.0.0".to_string()),
+            body: Some("First release".to_string()),
+            draft: Some(false),
+            prerelease: Some(false),
+            target_commitish: Some("main".to_string()),
+        };
+        let created = client.create_release("owner", "repo", &payload).unwrap();
+        assert_eq!(created.id, 1);
+
+        let edit = EditReleaseOption {
+            name: Some("First release".to_string()),
+            ..Default::default()
+        };
+        let edited = client.edit_release("owner", "repo", 1, &edit).unwrap();
+        assert_eq!(edited.tag_name, "v1.0.0");
+
+        client.delete_release("owner", "repo", 1).unwrap();
+
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/releases/tags/v1.0.0"
+        );
+        assert_eq!(requests[1].method, Method::Post);
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/releases"
+        );
+        assert_eq!(requests[2].method, Method::Patch);
+        assert_eq!(
+            requests[2].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/releases/1"
+        );
+        assert_eq!(requests[3].method, Method::Delete);
+        assert_eq!(
+            requests[3].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/releases/1"
+        );
+    }
+
+    #[test]
+    fn lists_and_downloads_release_assets() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, &format!("[{RELEASE_JSON}]")),
+            response(200, &format!("[{ATTACHMENT_JSON}]")),
+            response(200, "binary-content"),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+
+        let releases: Vec<Release> = client.list_releases("owner", "repo", 1, 30).unwrap();
+        assert_eq!(releases.len(), 1);
+
+        let attachment = client
+            .list_release_assets("owner", "repo", 1)
+            .unwrap()
+            .remove(0);
+        assert_eq!(attachment.name, "binary.zip");
+
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("binary.zip");
+        client
+            .download_release_asset(&attachment, &destination)
+            .unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"binary-content");
     }
 
     #[test]
