@@ -8,8 +8,9 @@ use forgejo::api::{
     CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
     DispatchWorkflowOption, EditIssueOption, EditLabelOption, EditPullRequestOption,
     EditReleaseOption, EditRepoOption, ForgejoClient, GPGKey, Issue, IssueFilters, Label,
-    MergePullRequestOption, Organization, PublicKey, PullRequest, PullRequestFilters, PullReview,
-    Release, Repository, SetIssueLabelsOption, User,
+    MergePullRequestOption, Method, NotificationFilters, NotificationThread, Organization,
+    PublicKey, PullRequest, PullRequestFilters, PullReview, Release, Repository,
+    SearchIssueFilters, SearchRepoFilters, SetIssueLabelsOption, User,
 };
 use forgejo::auth::{AuthStore, normalize_host};
 use forgejo::context::{
@@ -55,6 +56,22 @@ enum Command {
     /// Manage Forgejo GPG keys.
     #[command(name = "gpg-key")]
     GpgKey(GpgKeyCommand),
+    /// Call Forgejo API endpoints directly.
+    Api(ApiCommand),
+    /// Manage Forgejo notifications.
+    Notification(NotificationCommand),
+    /// Search Forgejo repositories, issues, and pull requests.
+    Search(SearchCommand),
+    /// Show assigned issues, pull requests, and notifications.
+    Status {
+        /// Print status as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -4603,6 +4620,588 @@ fn gpg_key_delete(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum NotificationSubcommand {
+    /// List notifications.
+    List {
+        /// Include read notifications.
+        #[arg(long)]
+        all: bool,
+        /// Filter by notification status, repeated for each status.
+        #[arg(long = "status")]
+        statuses: Vec<String>,
+        /// Filter by subject type, repeated for each type.
+        #[arg(long = "subject")]
+        subjects: Vec<String>,
+        /// Only include notifications updated at or after this RFC 3339 timestamp.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only include notifications updated before this RFC 3339 timestamp.
+        #[arg(long)]
+        before: Option<String>,
+        /// Print notification data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Show a notification.
+    View {
+        /// Notification thread ID.
+        id: i64,
+        /// Print notification data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update a notification state.
+    Mark {
+        /// Notification thread ID.
+        id: i64,
+        /// New status.
+        #[arg(long, default_value = "read")]
+        status: String,
+        /// Print notification data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update many notifications.
+    MarkAll {
+        /// Last read timestamp.
+        #[arg(long)]
+        last_read_at: Option<String>,
+        /// Mark all notifications.
+        #[arg(long)]
+        all: bool,
+        /// Filter by notification status, repeated for each status.
+        #[arg(long = "status")]
+        statuses: Vec<String>,
+        /// New status.
+        #[arg(long, default_value = "read")]
+        status: String,
+        /// Print notification data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct NotificationCommand {
+    #[command(subcommand)]
+    command: NotificationSubcommand,
+}
+
+#[derive(Subcommand)]
+enum SearchSubcommand {
+    /// Search repositories.
+    Repos {
+        /// Search text.
+        #[arg(long)]
+        query: Option<String>,
+        /// Search only repositories with the query as a topic.
+        #[arg(long)]
+        topic: Option<bool>,
+        /// Include repository descriptions.
+        #[arg(long)]
+        include_description: Option<bool>,
+        /// Only show private repositories.
+        #[arg(long)]
+        private: Option<bool>,
+        /// Only show archived repositories.
+        #[arg(long)]
+        archived: Option<bool>,
+        /// Only show forks.
+        #[arg(long)]
+        fork: Option<bool>,
+        /// Only show templates.
+        #[arg(long)]
+        template: Option<bool>,
+        /// Sort field.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Sort order.
+        #[arg(long)]
+        order: Option<String>,
+        /// Print repository data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Search issues.
+    Issues {
+        /// Repository owner.
+        #[arg(long)]
+        owner: Option<String>,
+        /// Search text.
+        #[arg(long)]
+        query: Option<String>,
+        /// Issue state.
+        #[arg(long, default_value = "open")]
+        state: String,
+        /// Labels, repeated for each label.
+        #[arg(long = "label")]
+        labels: Vec<String>,
+        /// Milestones, repeated for each milestone.
+        #[arg(long = "milestone")]
+        milestones: Vec<String>,
+        /// Only include issues assigned to the authenticated user.
+        #[arg(long)]
+        assigned: bool,
+        /// Only include issues created by the authenticated user.
+        #[arg(long)]
+        created: bool,
+        /// Only include issues mentioning the authenticated user.
+        #[arg(long)]
+        mentioned: bool,
+        /// Sort field.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Print issue data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Search pull requests.
+    PullRequests {
+        /// Repository owner.
+        #[arg(long)]
+        owner: Option<String>,
+        /// Search text.
+        #[arg(long)]
+        query: Option<String>,
+        /// Pull request state.
+        #[arg(long, default_value = "open")]
+        state: String,
+        /// Labels, repeated for each label.
+        #[arg(long = "label")]
+        labels: Vec<String>,
+        /// Milestones, repeated for each milestone.
+        #[arg(long = "milestone")]
+        milestones: Vec<String>,
+        /// Only include PRs assigned to the authenticated user.
+        #[arg(long)]
+        assigned: bool,
+        /// Only include PRs created by the authenticated user.
+        #[arg(long)]
+        created: bool,
+        /// Only include PRs where review is requested from the authenticated user.
+        #[arg(long)]
+        review_requested: bool,
+        /// Sort field.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+}
+
+#[derive(Args)]
+struct SearchCommand {
+    #[command(subcommand)]
+    command: SearchSubcommand,
+}
+
+#[derive(Args)]
+struct ApiCommand {
+    /// API path after `/api/v1`, for example `/user`.
+    path: String,
+    /// HTTP method.
+    #[arg(long, default_value = "get")]
+    method: ApiMethod,
+    /// Header as `name=value`, repeated for each header.
+    #[arg(long = "header")]
+    headers: Vec<String>,
+    /// Query parameter as `name=value`, repeated for each parameter.
+    #[arg(long = "query")]
+    queries: Vec<String>,
+    /// JSON request body.
+    #[arg(long)]
+    input: Option<String>,
+    /// Print response as formatted JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum ApiMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+fn render_notification(notification: &NotificationThread) -> String {
+    let repository = notification
+        .repository
+        .as_ref()
+        .map(|repository| repository.full_name.as_str())
+        .unwrap_or("-");
+    [
+        format!("Notification: {}", notification.id),
+        format!("Repository: {repository}"),
+        format!("Subject: {}", notification.subject.title),
+        format!(
+            "Kind: {}",
+            notification.subject.kind.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "State: {}",
+            notification.subject.state.as_deref().unwrap_or("-")
+        ),
+        format!("Unread: {}", notification.unread),
+        format!("Pinned: {}", notification.pinned),
+        format!(
+            "URL: {}",
+            notification.subject.html_url.as_deref().unwrap_or("-")
+        ),
+    ]
+    .join("\n")
+}
+
+fn render_notification_list(notifications: &[NotificationThread]) -> String {
+    if notifications.is_empty() {
+        return "No notifications found.".to_string();
+    }
+
+    notifications
+        .iter()
+        .map(|notification| {
+            format!(
+                "#{} {} [{}]",
+                notification.id,
+                notification.subject.title,
+                if notification.unread {
+                    "unread"
+                } else {
+                    "read"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_key_values(values: &[String], what: &str) -> anyhow::Result<Vec<(String, String)>> {
+    values
+        .iter()
+        .map(|value| {
+            value
+                .split_once('=')
+                .map(|(key, value)| (key.trim().to_string(), value.to_string()))
+                .with_context(|| format!("invalid {what}: {value}"))
+        })
+        .collect()
+}
+
+fn api_call(
+    path: String,
+    method: ApiMethod,
+    headers: Vec<String>,
+    queries: Vec<String>,
+    input: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    if !path.starts_with('/') {
+        bail!("API path must start with /");
+    }
+
+    let headers = parse_key_values(&headers, "header")?;
+    let queries = parse_key_values(&queries, "query")?;
+    let body = input
+        .map(|value| serde_json::from_str::<serde_json::Value>(&value))
+        .transpose()?;
+    let client = create_client_without_context(None, None)?;
+    let query = queries
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let path = if query.is_empty() {
+        path
+    } else {
+        format!("{path}?{query}")
+    };
+    let method = match method {
+        ApiMethod::Get => Method::Get,
+        ApiMethod::Post => Method::Post,
+        ApiMethod::Put => Method::Put,
+        ApiMethod::Patch => Method::Patch,
+        ApiMethod::Delete => Method::Delete,
+    };
+
+    let response = client.api_request_with_headers(method, &path, &headers, body.as_ref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&response)?);
+    } else {
+        println!("{response}");
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn notification_list(
+    all: bool,
+    statuses: Vec<String>,
+    subjects: Vec<String>,
+    since: Option<String>,
+    before: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let filters = NotificationFilters {
+        status_types: statuses,
+        subject_types: subjects,
+        since,
+        before,
+    };
+    let client = create_client_without_context(None, None)?;
+    let notifications = client.list_notifications(&filters, all, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&notifications)?);
+    } else {
+        println!("{}", render_notification_list(&notifications));
+    }
+
+    Ok(())
+}
+
+fn notification_view(id: i64, json: bool) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+    let notification = client.get_notification(id)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&notification)?);
+    } else {
+        println!("{}", render_notification(&notification));
+    }
+
+    Ok(())
+}
+
+fn notification_mark(id: i64, status: String, json: bool) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+    let notification = client.mark_notification(id, &status)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&notification)?);
+    } else {
+        println!("{}", render_notification(&notification));
+    }
+
+    Ok(())
+}
+
+fn notification_mark_all(
+    last_read_at: Option<String>,
+    all: bool,
+    statuses: Vec<String>,
+    status: String,
+    json: bool,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+    let notifications =
+        client.mark_notifications(last_read_at.as_deref(), all, &statuses, &status)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&notifications)?);
+    } else {
+        println!("{}", render_notification_list(&notifications));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_repos(
+    query: Option<String>,
+    topic: Option<bool>,
+    include_description: Option<bool>,
+    private: Option<bool>,
+    archived: Option<bool>,
+    fork: Option<bool>,
+    template: Option<bool>,
+    sort: Option<String>,
+    order: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let filters = SearchRepoFilters {
+        query,
+        topic,
+        include_description,
+        private,
+        archived,
+        fork,
+        template,
+        sort,
+        order,
+    };
+    let client = create_client_without_context(None, None)?;
+    let repositories = client.search_repositories(&filters, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&repositories)?);
+    } else {
+        println!("{}", render_repository_list(&repositories));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_issues(
+    owner: Option<String>,
+    query: Option<String>,
+    state: String,
+    labels: Vec<String>,
+    milestones: Vec<String>,
+    assigned: bool,
+    created: bool,
+    mentioned: bool,
+    sort: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let filters = SearchIssueFilters {
+        state: Some(state),
+        labels,
+        milestones,
+        search: query,
+        issue_type: Some("issues".to_string()),
+        since: None,
+        before: None,
+        assigned,
+        created,
+        mentioned,
+        review_requested: false,
+        reviewed: false,
+        owner,
+        sort,
+    };
+    let client = create_client_without_context(None, None)?;
+    let issues = client.search_issues(&filters, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&issues)?);
+    } else {
+        println!("{}", render_issue_list(&issues));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_pull_requests(
+    owner: Option<String>,
+    query: Option<String>,
+    state: String,
+    labels: Vec<String>,
+    milestones: Vec<String>,
+    assigned: bool,
+    created: bool,
+    review_requested: bool,
+    sort: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let filters = SearchIssueFilters {
+        state: Some(state),
+        labels,
+        milestones,
+        search: query,
+        issue_type: Some("pulls".to_string()),
+        since: None,
+        before: None,
+        assigned,
+        created,
+        mentioned: false,
+        review_requested,
+        reviewed: false,
+        owner,
+        sort,
+    };
+    let client = create_client_without_context(None, None)?;
+    let prs = client.search_issues(&filters, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&prs)?);
+    } else {
+        println!("{}", render_issue_list(&prs));
+    }
+
+    Ok(())
+}
+
+fn status_summary(json: bool, page: u32, limit: u32) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+    let assigned_issues = client.search_issues(
+        &SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("issues".to_string()),
+            assigned: true,
+            ..Default::default()
+        },
+        page,
+        limit,
+    )?;
+    let assigned_prs = client.search_issues(
+        &SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("pulls".to_string()),
+            assigned: true,
+            ..Default::default()
+        },
+        page,
+        limit,
+    )?;
+    let review_requested = client.search_issues(
+        &SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("pulls".to_string()),
+            review_requested: true,
+            ..Default::default()
+        },
+        page,
+        limit,
+    )?;
+    let unread = client.count_new_notifications()?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "assigned_issues": assigned_issues,
+                "assigned_pull_requests": assigned_prs,
+                "review_requested": review_requested,
+                "unread_notifications": unread,
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("Unread notifications: {unread}");
+    println!("Assigned issues:");
+    println!("{}", render_issue_list(&assigned_issues));
+    println!("Assigned pull requests:");
+    println!("{}", render_issue_list(&assigned_prs));
+    println!("Review requested:");
+    println!("{}", render_issue_list(&review_requested));
+
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -5196,6 +5795,111 @@ fn main() -> anyhow::Result<()> {
                 host,
             } => gpg_key_delete(key_id, yes, remote, host),
         },
+        Command::Api(api) => api_call(
+            api.path,
+            api.method,
+            api.headers,
+            api.queries,
+            api.input,
+            api.json,
+        ),
+        Command::Notification(notification) => match notification.command {
+            NotificationSubcommand::List {
+                all,
+                statuses,
+                subjects,
+                since,
+                before,
+                json,
+                page,
+                limit,
+            } => notification_list(all, statuses, subjects, since, before, json, page, limit),
+            NotificationSubcommand::View { id, json } => notification_view(id, json),
+            NotificationSubcommand::Mark { id, status, json } => {
+                notification_mark(id, status, json)
+            }
+            NotificationSubcommand::MarkAll {
+                last_read_at,
+                all,
+                statuses,
+                status,
+                json,
+            } => notification_mark_all(last_read_at, all, statuses, status, json),
+        },
+        Command::Search(search) => match search.command {
+            SearchSubcommand::Repos {
+                query,
+                topic,
+                include_description,
+                private,
+                archived,
+                fork,
+                template,
+                sort,
+                order,
+                json,
+                page,
+                limit,
+            } => search_repos(
+                query,
+                topic,
+                include_description,
+                private,
+                archived,
+                fork,
+                template,
+                sort,
+                order,
+                json,
+                page,
+                limit,
+            ),
+            SearchSubcommand::Issues {
+                owner,
+                query,
+                state,
+                labels,
+                milestones,
+                assigned,
+                created,
+                mentioned,
+                sort,
+                json,
+                page,
+                limit,
+            } => search_issues(
+                owner, query, state, labels, milestones, assigned, created, mentioned, sort, json,
+                page, limit,
+            ),
+            SearchSubcommand::PullRequests {
+                owner,
+                query,
+                state,
+                labels,
+                milestones,
+                assigned,
+                created,
+                review_requested,
+                sort,
+                json,
+                page,
+                limit,
+            } => search_pull_requests(
+                owner,
+                query,
+                state,
+                labels,
+                milestones,
+                assigned,
+                created,
+                review_requested,
+                sort,
+                json,
+                page,
+                limit,
+            ),
+        },
+        Command::Status { json, page, limit } => status_summary(json, page, limit),
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
@@ -5610,6 +6314,42 @@ mod tests {
             created_at: None,
             expires_at: None,
         }
+    }
+
+    fn notification() -> NotificationThread {
+        NotificationThread {
+            id: 1,
+            unread: true,
+            pinned: false,
+            subject: forgejo::api::NotificationSubject {
+                title: "Test issue".to_string(),
+                state: Some("open".to_string()),
+                kind: Some("Issue".to_string()),
+                url: None,
+                html_url: Some("https://codeberg.org/owner/repo/issues/1".to_string()),
+                latest_comment_url: None,
+                latest_comment_html_url: None,
+            },
+            repository: Some(repository()),
+            updated_at: None,
+            url: None,
+        }
+    }
+
+    #[test]
+    fn renders_notification() {
+        let notification = notification();
+        let rendered = render_notification(&notification);
+        assert!(rendered.contains("Notification: 1"));
+        assert!(rendered.contains("Repository: owner/repo"));
+        assert!(rendered.contains("Subject: Test issue"));
+        assert!(rendered.contains("Unread: true"));
+
+        assert_eq!(
+            render_notification_list(&[notification]),
+            "#1 Test issue [unread]"
+        );
+        assert_eq!(render_notification_list(&[]), "No notifications found.");
     }
 
     #[test]
