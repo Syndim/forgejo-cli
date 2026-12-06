@@ -324,6 +324,7 @@ dependencies = [
  "clap",
  "forgejo",
  "rpassword",
+ "serde_json",
 ]
 
 [[package]]
