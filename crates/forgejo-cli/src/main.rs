@@ -861,10 +861,10 @@ enum IssueSubcommand {
     },
     /// Create an issue.
     Create {
-        /// Repository as `owner/name`. Defaults to the current checkout.
-        repository: Option<String>,
         /// Issue title.
         title: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
         /// Issue body.
         #[arg(long)]
         body: Option<String>,
@@ -2381,6 +2381,7 @@ enum ReleaseSubcommand {
         /// Release tag, or `latest` for the most recent release.
         release: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -2400,6 +2401,7 @@ enum ReleaseSubcommand {
         /// Release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
         repository: Option<String>,
         /// Release title.
         #[arg(long)]
@@ -2437,6 +2439,7 @@ enum ReleaseSubcommand {
         /// Existing release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
         repository: Option<String>,
         /// New release tag.
         #[arg(long)]
@@ -2474,6 +2477,7 @@ enum ReleaseSubcommand {
         /// Release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
         repository: Option<String>,
         /// Skip the confirmation prompt.
         #[arg(long)]
@@ -2515,6 +2519,7 @@ enum ReleaseSubcommand {
         /// Release tag, or `latest` for the most recent release.
         release: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
         repository: Option<String>,
         /// Asset name to download. Downloads all assets when omitted.
         #[arg(long)]
@@ -4699,10 +4704,10 @@ enum NotificationSubcommand {
         #[arg(long)]
         all: bool,
         /// Filter by notification status, repeated for each status.
-        #[arg(long = "status")]
+        #[arg(long = "from-status")]
         statuses: Vec<String>,
         /// New status.
-        #[arg(long, default_value = "read")]
+        #[arg(long = "to-status", default_value = "read")]
         status: String,
         /// Print notification data as JSON.
         #[arg(long)]
