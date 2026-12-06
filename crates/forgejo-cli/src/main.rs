@@ -3,11 +3,13 @@ use std::io::{IsTerminal, Read};
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use forgejo::api::{
-    Attachment, Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption,
-    CreateLabelOption, CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption,
-    CreateRepoOption, EditIssueOption, EditLabelOption, EditPullRequestOption, EditReleaseOption,
-    EditRepoOption, ForgejoClient, Issue, IssueFilters, Label, MergePullRequestOption, PullRequest,
-    PullRequestFilters, PullReview, Release, Repository, SetIssueLabelsOption,
+    ActionArtifact, ActionRun, ActionRunFilters, ActionRunJob, Attachment, Comment, Content,
+    CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateLabelOption,
+    CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
+    DispatchWorkflowOption, EditIssueOption, EditLabelOption, EditPullRequestOption,
+    EditReleaseOption, EditRepoOption, ForgejoClient, Issue, IssueFilters, Label,
+    MergePullRequestOption, PullRequest, PullRequestFilters, PullReview, Release, Repository,
+    SetIssueLabelsOption,
 };
 use forgejo::auth::{AuthStore, normalize_host};
 use forgejo::context::{
@@ -39,6 +41,10 @@ enum Command {
     Release(ReleaseCommand),
     /// Manage Forgejo repository labels.
     Label(LabelCommand),
+    /// Manage Forgejo Actions workflows.
+    Workflow(WorkflowCommand),
+    /// Manage Forgejo Actions runs.
+    Run(RunCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -3286,6 +3292,677 @@ fn label_delete(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum WorkflowSubcommand {
+    /// List workflow files.
+    List {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Git reference.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the Actions list in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print workflow data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a workflow file.
+    View {
+        /// Workflow file name or path.
+        workflow: String,
+        /// Git reference.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print workflow metadata and content as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dispatch a workflow.
+    Run {
+        /// Workflow file name or path.
+        workflow: String,
+        /// Git reference.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Workflow input as `key=value`, repeated for each input.
+        #[arg(long = "input")]
+        inputs: Vec<String>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct WorkflowCommand {
+    #[command(subcommand)]
+    command: WorkflowSubcommand,
+}
+
+#[derive(Subcommand)]
+enum RunSubcommand {
+    /// List workflow runs.
+    List {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Filter by status, repeated for each status.
+        #[arg(long = "status")]
+        statuses: Vec<String>,
+        /// Filter by event, repeated for each event.
+        #[arg(long = "event")]
+        events: Vec<String>,
+        /// Run number.
+        #[arg(long)]
+        run_number: Option<i64>,
+        /// Commit SHA.
+        #[arg(long)]
+        head_sha: Option<String>,
+        /// Git reference.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Workflow file name.
+        #[arg(long)]
+        workflow: Option<String>,
+        /// Only include runs created at or after this RFC 3339 timestamp.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only include runs created before this RFC 3339 timestamp.
+        #[arg(long)]
+        before: Option<String>,
+        /// Print run data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "50")]
+        limit: u32,
+    },
+    /// Show a workflow run and its jobs.
+    View {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the run in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print run and job data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Poll a workflow run until it reaches a terminal state.
+    Watch {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Seconds between polls.
+        #[arg(long, default_value = "3")]
+        interval: u64,
+        /// Stop after this many seconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Download workflow run artifacts.
+    Download {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Artifact name or ID. Downloads all artifacts when omitted.
+        #[arg(long)]
+        artifact: Option<String>,
+        /// Output directory.
+        #[arg(long)]
+        output: Option<String>,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Cancel a workflow run.
+    Cancel {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Re-run a workflow run.
+    Rerun {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(last = true)]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct RunCommand {
+    #[command(subcommand)]
+    command: RunSubcommand,
+}
+
+fn render_workflow_files(files: &[Content]) -> String {
+    if files.is_empty() {
+        return "No workflows found.".to_string();
+    }
+
+    files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_run(run: &ActionRun) -> String {
+    [
+        format!("Run: {}", run.id),
+        format!("Title: {}", run.title),
+        format!("Status: {}", run.status),
+        format!("Workflow: {}", run.workflow_id),
+        format!("Event: {}", run.trigger_event.as_deref().unwrap_or("-")),
+        format!("Reference: {}", run.prettyref.as_deref().unwrap_or("-")),
+        format!("Commit: {}", run.commit_sha.as_deref().unwrap_or("-")),
+        format!("Created: {}", run.created.as_deref().unwrap_or("-")),
+        format!("Started: {}", run.started.as_deref().unwrap_or("-")),
+        format!("Stopped: {}", run.stopped.as_deref().unwrap_or("-")),
+        format!("URL: {}", run.html_url.as_deref().unwrap_or("-")),
+    ]
+    .join("\n")
+}
+
+fn render_run_list(runs: &[ActionRun]) -> String {
+    if runs.is_empty() {
+        return "No runs found.".to_string();
+    }
+
+    runs.iter()
+        .map(|run| {
+            format!(
+                "#{} {} [{}]",
+                run.index_in_repo.unwrap_or(run.id),
+                run.title,
+                run.status
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_artifact(artifact: &ActionArtifact) -> String {
+    [
+        format!("Artifact: {}", artifact.name),
+        format!("Size: {}", artifact.size_in_bytes),
+        format!("URL: {}", artifact.archive_download_url),
+    ]
+    .join("\n")
+}
+
+fn render_run_jobs(jobs: &[ActionRunJob]) -> String {
+    if jobs.is_empty() {
+        return "No jobs found.".to_string();
+    }
+
+    jobs.iter()
+        .map(|job| {
+            let steps = job
+                .steps
+                .as_ref()
+                .map(|steps| {
+                    steps
+                        .iter()
+                        .map(|step| format!("    {}. {} [{}]", step.number, step.name, step.status))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            format!("  Job {} {} [{}]\n{}", job.id, job.name, job.status, steps)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn workflow_list(
+    repository: Option<String>,
+    reference: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if web {
+        let url = format!(
+            "{}/{owner}/{repo}/actions",
+            client.base_url().trim_end_matches('/')
+        );
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    let files = client.list_workflow_files(&owner, &repo, reference.as_deref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&files)?);
+    } else {
+        println!("{}", render_workflow_files(&files));
+    }
+
+    Ok(())
+}
+
+fn workflow_view(
+    workflow: String,
+    reference: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let path = if workflow.contains('/') {
+        workflow
+    } else {
+        format!(".forgejo/workflows/{workflow}")
+    };
+    let file = client.get_workflow_file(&owner, &repo, &path, reference.as_deref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&file)?);
+    } else {
+        println!("Path: {}", file.path);
+        println!("Size: {}", file.size.unwrap_or(0));
+        println!(
+            "{}",
+            file.content.as_deref().unwrap_or("No inline content.")
+        );
+    }
+
+    Ok(())
+}
+
+fn workflow_run(
+    workflow: String,
+    reference: Option<String>,
+    inputs: Vec<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let mut parsed_inputs = std::collections::BTreeMap::new();
+    for input in inputs {
+        let (key, value) = input
+            .split_once('=')
+            .with_context(|| format!("invalid --input value: {input}"))?;
+        parsed_inputs.insert(key.trim().to_string(), value.to_string());
+    }
+
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let reference = match reference {
+        Some(reference) => reference,
+        None => current_git_branch().unwrap_or_default(),
+    };
+    if reference.is_empty() {
+        bail!("a Git reference is required; use --reference");
+    }
+
+    let path = if workflow.contains('/') {
+        workflow
+    } else {
+        format!(".forgejo/workflows/{workflow}")
+    };
+    let payload = DispatchWorkflowOption {
+        reference,
+        inputs: Some(parsed_inputs),
+        return_run_info: Some(true),
+    };
+    match client.dispatch_workflow(&owner, &repo, &path, &payload)? {
+        Some(run) => println!("Dispatched run {}", run.id),
+        None => println!("Dispatched workflow"),
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_filters(
+    statuses: Vec<String>,
+    events: Vec<String>,
+    run_number: Option<i64>,
+    head_sha: Option<String>,
+    reference: Option<String>,
+    workflow: Option<String>,
+    since: Option<String>,
+    before: Option<String>,
+) -> ActionRunFilters {
+    ActionRunFilters {
+        statuses,
+        events,
+        run_number,
+        head_sha,
+        reference,
+        workflow_id: workflow,
+        since,
+        before,
+    }
+}
+
+fn filter_runs_by_time(
+    runs: Vec<ActionRun>,
+    since: Option<&str>,
+    before: Option<&str>,
+) -> Vec<ActionRun> {
+    runs.into_iter()
+        .filter(|run| {
+            let created = run.created.as_deref().unwrap_or_default();
+            since.is_none_or(|since| created >= since)
+                && before.is_none_or(|before| created < before)
+        })
+        .collect()
+}
+
+fn run_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    filters: ActionRunFilters,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let runs = client.list_runs(&owner, &repo, &filters, page, limit)?;
+    let runs = filter_runs_by_time(runs, filters.since.as_deref(), filters.before.as_deref());
+    if json {
+        println!("{}", serde_json::to_string_pretty(&runs)?);
+    } else {
+        println!("{}", render_run_list(&runs));
+    }
+
+    Ok(())
+}
+
+fn run_view(
+    run_id: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let run = client.get_run(&owner, &repo, run_id)?;
+    if web {
+        let url = run.html_url.unwrap_or_else(|| {
+            format!("{}/{owner}/{repo}/actions/runs/{run_id}", client.base_url())
+        });
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    let jobs = client.list_run_jobs(&owner, &repo, run_id)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"run": run, "jobs": jobs}))?
+        );
+    } else {
+        println!("{}", render_run(&run));
+        println!("{}", render_run_jobs(&jobs));
+    }
+
+    Ok(())
+}
+
+fn run_watch(
+    run_id: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    interval: u64,
+    timeout: Option<u64>,
+) -> anyhow::Result<()> {
+    if interval == 0 {
+        bail!("--interval must be greater than zero");
+    }
+
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let started = std::time::Instant::now();
+    loop {
+        let run = client.get_run(&owner, &repo, run_id)?;
+        println!("{} [{}]", run.title, run.status);
+        let terminal = matches!(
+            run.status.as_str(),
+            "success" | "failure" | "cancelled" | "skipped" | "unknown"
+        );
+        if terminal {
+            return Ok(());
+        }
+
+        if let Some(timeout) = timeout
+            && started.elapsed().as_secs() >= timeout
+        {
+            bail!("timed out while waiting for run {run_id}");
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(interval));
+    }
+}
+
+fn run_download(
+    run_id: i64,
+    artifact: Option<String>,
+    output: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let artifacts = client.list_run_artifacts(&owner, &repo, run_id)?;
+    let selected = match artifact {
+        Some(artifact) => vec![
+            artifacts
+                .iter()
+                .find(|candidate| {
+                    candidate.name.eq_ignore_ascii_case(&artifact)
+                        || candidate.id.to_string() == artifact
+                })
+                .with_context(|| format!("artifact {artifact} was not found"))?
+                .clone(),
+        ],
+        None => artifacts,
+    };
+    if selected.is_empty() {
+        bail!("the run has no artifacts");
+    }
+
+    let output_path = output.map(std::path::PathBuf::from);
+    for artifact in &selected {
+        let destination = match &output_path {
+            Some(path) if path.is_dir() || output_path.is_some() && selected.len() > 1 => {
+                path.join(&artifact.name)
+            }
+            Some(path) => path.clone(),
+            None => std::path::PathBuf::from(&artifact.name),
+        };
+        if let Some(parent) = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).context("failed to create output directory")?;
+        }
+
+        client.download_artifact(artifact, &destination)?;
+        println!("{}", render_artifact(artifact));
+        println!("Saved to {}", destination.display());
+    }
+
+    Ok(())
+}
+
+fn run_cancel(
+    run_id: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.cancel_run(&owner, &repo, run_id)?;
+    println!("Cancelled run {run_id}");
+    Ok(())
+}
+
+fn run_rerun(
+    run_id: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.rerun_run(&owner, &repo, run_id)?;
+    println!("Re-running run {run_id}");
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -3691,6 +4368,96 @@ fn main() -> anyhow::Result<()> {
                 host,
             } => label_delete(label, yes, repository, remote, host),
         },
+        Command::Workflow(workflow) => match workflow.command {
+            WorkflowSubcommand::List {
+                repository,
+                reference,
+                remote,
+                host,
+                web,
+                json,
+            } => workflow_list(repository, reference, remote, host, web, json),
+            WorkflowSubcommand::View {
+                workflow,
+                reference,
+                repository,
+                remote,
+                host,
+                json,
+            } => workflow_view(workflow, reference, repository, remote, host, json),
+            WorkflowSubcommand::Run {
+                workflow,
+                reference,
+                inputs,
+                repository,
+                remote,
+                host,
+            } => workflow_run(workflow, reference, inputs, repository, remote, host),
+        },
+        Command::Run(run) => match run.command {
+            RunSubcommand::List {
+                repository,
+                remote,
+                host,
+                statuses,
+                events,
+                run_number,
+                head_sha,
+                reference,
+                workflow,
+                since,
+                before,
+                json,
+                page,
+                limit,
+            } => run_list(
+                repository,
+                remote,
+                host,
+                run_filters(
+                    statuses, events, run_number, head_sha, reference, workflow, since, before,
+                ),
+                json,
+                page,
+                limit,
+            ),
+            RunSubcommand::View {
+                run_id,
+                repository,
+                remote,
+                host,
+                web,
+                json,
+            } => run_view(run_id, repository, remote, host, web, json),
+            RunSubcommand::Watch {
+                run_id,
+                repository,
+                remote,
+                host,
+                interval,
+                timeout,
+            } => run_watch(run_id, repository, remote, host, interval, timeout),
+            RunSubcommand::Download {
+                run_id,
+                artifact,
+                output,
+                repository,
+                remote,
+                host,
+            } => run_download(run_id, artifact, output, repository, remote, host),
+            RunSubcommand::Cancel {
+                run_id,
+                repository,
+                remote,
+                host,
+            } => run_cancel(run_id, repository, remote, host),
+            RunSubcommand::Rerun {
+                run_id,
+                repository,
+                remote,
+                host,
+            } => run_rerun(run_id, repository, remote, host),
+        },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
@@ -4011,6 +4778,62 @@ mod tests {
         assert!(rendered.contains("Something is broken"));
         assert!(rendered.contains("Exclusive: false"));
         assert!(rendered.contains("Archived: false"));
+    }
+
+    fn action_run() -> ActionRun {
+        ActionRun {
+            id: 1,
+            title: "Build".to_string(),
+            status: "success".to_string(),
+            workflow_id: "build.yml".to_string(),
+            index_in_repo: Some(1),
+            event: Some("push".to_string()),
+            trigger_event: Some("push".to_string()),
+            prettyref: Some("refs/heads/main".to_string()),
+            commit_sha: Some("abc123".to_string()),
+            html_url: Some("https://codeberg.org/owner/repo/actions/runs/1".to_string()),
+            created: Some("2026-01-01T00:00:00Z".to_string()),
+            started: Some("2026-01-01T00:00:01Z".to_string()),
+            stopped: Some("2026-01-01T00:01:00Z".to_string()),
+            updated: Some("2026-01-01T00:01:00Z".to_string()),
+            duration: Some(59000000000),
+            is_fork_pull_request: Some(false),
+            need_approval: Some(false),
+            is_ref_deleted: Some(false),
+            trigger_user: None,
+            repository: None,
+        }
+    }
+
+    #[test]
+    fn renders_actions() {
+        let file = Content {
+            name: "build.yml".to_string(),
+            path: ".forgejo/workflows/build.yml".to_string(),
+            kind: "file".to_string(),
+            entry_type: "file".to_string(),
+            content: Some("name: Build".to_string()),
+            encoding: None,
+            download_url: None,
+            html_url: None,
+            size: Some(12),
+            sha: None,
+        };
+        assert_eq!(
+            render_workflow_files(&[file]),
+            ".forgejo/workflows/build.yml"
+        );
+        assert_eq!(render_workflow_files(&[]), "No workflows found.");
+
+        let run = action_run();
+        let rendered = render_run(&run);
+        assert!(rendered.contains("Run: 1"));
+        assert!(rendered.contains("Title: Build"));
+        assert!(rendered.contains("Status: success"));
+        assert!(rendered.contains("Workflow: build.yml"));
+
+        assert_eq!(render_run_list(&[run]), "#1 Build [success]");
+        assert_eq!(render_run_list(&[]), "No runs found.");
     }
 
     #[test]
