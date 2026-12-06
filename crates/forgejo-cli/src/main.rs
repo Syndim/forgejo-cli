@@ -7,9 +7,9 @@ use forgejo::api::{
     CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateLabelOption,
     CreatePullRequestOption, CreatePullReviewOption, CreateReleaseOption, CreateRepoOption,
     DispatchWorkflowOption, EditIssueOption, EditLabelOption, EditPullRequestOption,
-    EditReleaseOption, EditRepoOption, ForgejoClient, Issue, IssueFilters, Label,
-    MergePullRequestOption, PullRequest, PullRequestFilters, PullReview, Release, Repository,
-    SetIssueLabelsOption,
+    EditReleaseOption, EditRepoOption, ForgejoClient, GPGKey, Issue, IssueFilters, Label,
+    MergePullRequestOption, Organization, PublicKey, PullRequest, PullRequestFilters, PullReview,
+    Release, Repository, SetIssueLabelsOption, User,
 };
 use forgejo::auth::{AuthStore, normalize_host};
 use forgejo::context::{
@@ -45,6 +45,16 @@ enum Command {
     Workflow(WorkflowCommand),
     /// Manage Forgejo Actions runs.
     Run(RunCommand),
+    /// Manage Forgejo organizations.
+    Org(OrgCommand),
+    /// Inspect Forgejo users.
+    User(UserCommand),
+    /// Manage Forgejo SSH keys.
+    #[command(name = "ssh-key")]
+    SshKey(SshKeyCommand),
+    /// Manage Forgejo GPG keys.
+    #[command(name = "gpg-key")]
+    GpgKey(GpgKeyCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -3963,6 +3973,636 @@ fn run_rerun(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum OrgSubcommand {
+    /// List organizations.
+    List {
+        /// List only organizations of the authenticated user.
+        #[arg(long)]
+        mine: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print organization data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Show an organization.
+    View {
+        /// Organization name.
+        organization: String,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the organization in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print organization data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create an organization.
+    Create {
+        /// Organization username.
+        name: String,
+        /// Organization full name.
+        #[arg(long)]
+        full_name: Option<String>,
+        /// Organization description.
+        #[arg(long)]
+        description: Option<String>,
+        /// Organization email.
+        #[arg(long)]
+        email: Option<String>,
+        /// Organization website.
+        #[arg(long)]
+        website: Option<String>,
+        /// Organization location.
+        #[arg(long)]
+        location: Option<String>,
+        /// Organization visibility.
+        #[arg(long)]
+        visibility: Option<String>,
+        /// Allow repository administrators to change team access.
+        #[arg(long)]
+        repo_admin_change_team_access: bool,
+        /// Print organization data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List organization members.
+    MemberList {
+        /// Organization name.
+        organization: String,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print member data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+}
+
+#[derive(Args)]
+struct OrgCommand {
+    #[command(subcommand)]
+    command: OrgSubcommand,
+}
+
+#[derive(Subcommand)]
+enum UserSubcommand {
+    /// Show a user.
+    View {
+        /// Username, or `me` for the authenticated user.
+        user: String,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the profile in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print user data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search users.
+    List {
+        /// Search text.
+        #[arg(long)]
+        query: String,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print user data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+}
+
+#[derive(Args)]
+struct UserCommand {
+    #[command(subcommand)]
+    command: UserSubcommand,
+}
+
+#[derive(Subcommand)]
+enum SshKeySubcommand {
+    /// List SSH keys.
+    List {
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print key data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add an SSH key.
+    Add {
+        /// Key title.
+        #[arg(long)]
+        title: String,
+        /// SSH public key.
+        #[arg(long)]
+        key: Option<String>,
+        /// Read the SSH public key from a file, or `-` for stdin.
+        #[arg(long)]
+        key_file: Option<String>,
+        /// Make the key read-only.
+        #[arg(long)]
+        read_only: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print key data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete an SSH key.
+    Delete {
+        /// SSH key ID.
+        key_id: i64,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct SshKeyCommand {
+    #[command(subcommand)]
+    command: SshKeySubcommand,
+}
+
+#[derive(Subcommand)]
+enum GpgKeySubcommand {
+    /// List GPG keys.
+    List {
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print key data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a GPG key.
+    Add {
+        /// Armored GPG public key.
+        #[arg(long)]
+        key: Option<String>,
+        /// Read the armored GPG public key from a file, or `-` for stdin.
+        #[arg(long)]
+        key_file: Option<String>,
+        /// Armored signature.
+        #[arg(long)]
+        signature: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print key data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a GPG key.
+    Delete {
+        /// GPG key ID.
+        key_id: i64,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct GpgKeyCommand {
+    #[command(subcommand)]
+    command: GpgKeySubcommand,
+}
+
+fn render_organization(organization: &Organization) -> String {
+    [
+        format!("Organization: {}", organization.username),
+        format!(
+            "Full name: {}",
+            organization.full_name.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "Description: {}",
+            organization.description.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "Visibility: {}",
+            organization.visibility.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "Website: {}",
+            organization.website.as_deref().unwrap_or("-")
+        ),
+    ]
+    .join("\n")
+}
+
+fn render_organization_list(organizations: &[Organization]) -> String {
+    if organizations.is_empty() {
+        return "No organizations found.".to_string();
+    }
+
+    organizations
+        .iter()
+        .map(|organization| organization.username.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_user(user: &User) -> String {
+    [
+        format!("User: {}", user.login.as_deref().unwrap_or("-")),
+        format!("Full name: {}", user.full_name.as_deref().unwrap_or("-")),
+        format!(
+            "Description: {}",
+            user.description.as_deref().unwrap_or("-")
+        ),
+        format!("Location: {}", user.location.as_deref().unwrap_or("-")),
+        format!("Website: {}", user.website.as_deref().unwrap_or("-")),
+        format!("URL: {}", user.html_url.as_deref().unwrap_or("-")),
+    ]
+    .join("\n")
+}
+
+fn render_user_list(users: &[User]) -> String {
+    if users.is_empty() {
+        return "No users found.".to_string();
+    }
+
+    users
+        .iter()
+        .map(|user| user.login.as_deref().unwrap_or("-"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_ssh_key(key: &PublicKey) -> String {
+    [
+        format!("Key: {}", key.id),
+        format!("Title: {}", key.title),
+        format!("Fingerprint: {}", key.fingerprint.as_deref().unwrap_or("-")),
+        format!("Read only: {}", key.read_only.unwrap_or(false)),
+        format!("Verified: {}", key.verified.unwrap_or(false)),
+    ]
+    .join("\n")
+}
+
+fn render_ssh_key_list(keys: &[PublicKey]) -> String {
+    if keys.is_empty() {
+        return "No SSH keys found.".to_string();
+    }
+
+    keys.iter()
+        .map(|key| format!("#{} {}", key.id, key.title))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_gpg_key(key: &GPGKey) -> String {
+    [
+        format!("Key: {}", key.id),
+        format!("Key ID: {}", key.key_id),
+        format!("Verified: {}", key.verified.unwrap_or(false)),
+        format!("Can sign: {}", key.can_sign.unwrap_or(false)),
+        format!("Expires: {}", key.expires_at.as_deref().unwrap_or("-")),
+    ]
+    .join("\n")
+}
+
+fn render_gpg_key_list(keys: &[GPGKey]) -> String {
+    if keys.is_empty() {
+        return "No GPG keys found.".to_string();
+    }
+
+    keys.iter()
+        .map(|key| format!("#{} {}", key.id, key.key_id))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn create_client_without_context(
+    host: Option<&str>,
+    remote: Option<&str>,
+) -> anyhow::Result<ForgejoClient> {
+    let store = AuthStore::load_default()?;
+    let env_host = environment_value("FORGEJO_HOST");
+    let auth = forgejo::auth::resolve_auth(
+        store.config(),
+        host,
+        None,
+        env_host.as_deref(),
+        environment_value("FORGEJO_TOKEN").as_deref(),
+    )?;
+    let _ = remote;
+    ForgejoClient::new(auth).map_err(Into::into)
+}
+
+fn org_list(
+    mine: bool,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let organizations = if mine {
+        client.list_authenticated_organizations(page, limit)?
+    } else {
+        client.list_organizations(page, limit)?
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&organizations)?);
+    } else {
+        println!("{}", render_organization_list(&organizations));
+    }
+
+    Ok(())
+}
+
+fn org_view(
+    organization: String,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let organization = client.get_organization(&organization)?;
+    if web {
+        let url = format!("{}/{}", client.base_url(), organization.username);
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&organization)?);
+    } else {
+        println!("{}", render_organization(&organization));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn org_create(
+    name: String,
+    full_name: Option<String>,
+    description: Option<String>,
+    email: Option<String>,
+    website: Option<String>,
+    location: Option<String>,
+    visibility: Option<String>,
+    repo_admin_change_team_access: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+    let payload = forgejo::api::CreateOrgOption {
+        username: name.clone(),
+        full_name,
+        description,
+        email,
+        website,
+        location,
+        visibility,
+        repo_admin_change_team_access: Some(repo_admin_change_team_access),
+    };
+    let organization = client.create_organization(&payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&organization)?);
+    } else {
+        println!("Created organization {}", organization.username);
+    }
+
+    Ok(())
+}
+
+fn org_member_list(
+    organization: String,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let members = client.list_organization_members(&organization, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&members)?);
+    } else {
+        println!("{}", render_user_list(&members));
+    }
+
+    Ok(())
+}
+
+fn user_view(
+    user: String,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let user = client.get_user(&user)?;
+    if web {
+        let url = user
+            .html_url
+            .unwrap_or_else(|| format!("{}/{}", client.base_url(), user.login.unwrap_or_default()));
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&user)?);
+    } else {
+        println!("{}", render_user(&user));
+    }
+
+    Ok(())
+}
+
+fn user_list(
+    query: String,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let users = client.search_users(&query, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&users)?);
+    } else {
+        println!("{}", render_user_list(&users));
+    }
+
+    Ok(())
+}
+
+fn ssh_key_list(remote: Option<String>, host: Option<String>, json: bool) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let keys = client.list_ssh_keys()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&keys)?);
+    } else {
+        println!("{}", render_ssh_key_list(&keys));
+    }
+
+    Ok(())
+}
+
+fn ssh_key_add(
+    title: String,
+    key: Option<String>,
+    key_file: Option<String>,
+    read_only: bool,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let key = read_text(key, key_file, "SSH public key")?;
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let payload = forgejo::api::CreateKeyOption {
+        title,
+        key,
+        read_only: Some(read_only),
+    };
+    let key = client.add_ssh_key(&payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&key)?);
+    } else {
+        println!("{}", render_ssh_key(&key));
+    }
+
+    Ok(())
+}
+
+fn ssh_key_delete(
+    key_id: i64,
+    yes: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    if !yes && !confirm(&format!("Delete SSH key {key_id}? Type yes to confirm:"))? {
+        bail!("SSH key deletion was not confirmed");
+    }
+
+    client.delete_ssh_key(key_id)?;
+    println!("Deleted SSH key {key_id}");
+    Ok(())
+}
+
+fn gpg_key_list(remote: Option<String>, host: Option<String>, json: bool) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let keys = client.list_gpg_keys()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&keys)?);
+    } else {
+        println!("{}", render_gpg_key_list(&keys));
+    }
+
+    Ok(())
+}
+
+fn gpg_key_add(
+    key: Option<String>,
+    key_file: Option<String>,
+    signature: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let key = read_text(key, key_file, "armored GPG public key")?;
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    let payload = forgejo::api::CreateGPGKeyOption {
+        armored_public_key: key,
+        armored_signature: signature,
+    };
+    let key = client.add_gpg_key(&payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&key)?);
+    } else {
+        println!("{}", render_gpg_key(&key));
+    }
+
+    Ok(())
+}
+
+fn gpg_key_delete(
+    key_id: i64,
+    yes: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
+    if !yes && !confirm(&format!("Delete GPG key {key_id}? Type yes to confirm:"))? {
+        bail!("GPG key deletion was not confirmed");
+    }
+
+    client.delete_gpg_key(key_id)?;
+    println!("Deleted GPG key {key_id}");
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -4458,6 +5098,104 @@ fn main() -> anyhow::Result<()> {
                 host,
             } => run_rerun(run_id, repository, remote, host),
         },
+        Command::Org(org) => match org.command {
+            OrgSubcommand::List {
+                mine,
+                remote,
+                host,
+                json,
+                page,
+                limit,
+            } => org_list(mine, remote, host, json, page, limit),
+            OrgSubcommand::View {
+                organization,
+                remote,
+                host,
+                web,
+                json,
+            } => org_view(organization, remote, host, web, json),
+            OrgSubcommand::Create {
+                name,
+                full_name,
+                description,
+                email,
+                website,
+                location,
+                visibility,
+                repo_admin_change_team_access,
+                json,
+            } => org_create(
+                name,
+                full_name,
+                description,
+                email,
+                website,
+                location,
+                visibility,
+                repo_admin_change_team_access,
+                json,
+            ),
+            OrgSubcommand::MemberList {
+                organization,
+                remote,
+                host,
+                json,
+                page,
+                limit,
+            } => org_member_list(organization, remote, host, json, page, limit),
+        },
+        Command::User(user) => match user.command {
+            UserSubcommand::View {
+                user,
+                remote,
+                host,
+                web,
+                json,
+            } => user_view(user, remote, host, web, json),
+            UserSubcommand::List {
+                query,
+                remote,
+                host,
+                json,
+                page,
+                limit,
+            } => user_list(query, remote, host, json, page, limit),
+        },
+        Command::SshKey(key) => match key.command {
+            SshKeySubcommand::List { remote, host, json } => ssh_key_list(remote, host, json),
+            SshKeySubcommand::Add {
+                title,
+                key,
+                key_file,
+                read_only,
+                remote,
+                host,
+                json,
+            } => ssh_key_add(title, key, key_file, read_only, remote, host, json),
+            SshKeySubcommand::Delete {
+                key_id,
+                yes,
+                remote,
+                host,
+            } => ssh_key_delete(key_id, yes, remote, host),
+        },
+        Command::GpgKey(key) => match key.command {
+            GpgKeySubcommand::List { remote, host, json } => gpg_key_list(remote, host, json),
+            GpgKeySubcommand::Add {
+                key,
+                key_file,
+                signature,
+                remote,
+                host,
+                json,
+            } => gpg_key_add(key, key_file, signature, remote, host, json),
+            GpgKeySubcommand::Delete {
+                key_id,
+                yes,
+                remote,
+                host,
+            } => gpg_key_delete(key_id, yes, remote, host),
+        },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
@@ -4545,6 +5283,11 @@ mod tests {
                 full_name: Some("Owner".to_string()),
                 avatar_url: None,
                 html_url: None,
+                description: None,
+                location: None,
+                website: None,
+                email: None,
+                visibility: None,
             },
             name: "repo".to_string(),
             full_name: "owner/repo".to_string(),
@@ -4582,6 +5325,11 @@ mod tests {
                 full_name: None,
                 avatar_url: None,
                 html_url: None,
+                description: None,
+                location: None,
+                website: None,
+                email: None,
+                visibility: None,
             }),
             assignees: Some(vec![User {
                 id: 2,
@@ -4589,6 +5337,11 @@ mod tests {
                 full_name: None,
                 avatar_url: None,
                 html_url: None,
+                description: None,
+                location: None,
+                website: None,
+                email: None,
+                visibility: None,
             }]),
             labels: Some(vec![forgejo::api::Label {
                 id: 1,
@@ -4628,6 +5381,11 @@ mod tests {
                 full_name: None,
                 avatar_url: None,
                 html_url: None,
+                description: None,
+                location: None,
+                website: None,
+                email: None,
+                visibility: None,
             }),
             html_url: Some("https://codeberg.org/owner/repo/issues/1#issuecomment-1".to_string()),
             issue_url: None,
@@ -4661,6 +5419,11 @@ mod tests {
                 full_name: None,
                 avatar_url: None,
                 html_url: None,
+                description: None,
+                location: None,
+                website: None,
+                email: None,
+                visibility: None,
             }),
             html_url: "https://codeberg.org/owner/repo/pulls/1".to_string(),
             url: None,
@@ -4803,6 +5566,95 @@ mod tests {
             trigger_user: None,
             repository: None,
         }
+    }
+
+    fn organization() -> Organization {
+        Organization {
+            id: 1,
+            username: "group".to_string(),
+            full_name: Some("Group".to_string()),
+            description: Some("Organization".to_string()),
+            email: Some("group@example.com".to_string()),
+            website: Some("https://group.example".to_string()),
+            location: Some("Everywhere".to_string()),
+            visibility: Some("public".to_string()),
+            avatar_url: None,
+            created: None,
+        }
+    }
+
+    fn ssh_key() -> PublicKey {
+        PublicKey {
+            id: 1,
+            title: "laptop".to_string(),
+            key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ1".to_string(),
+            fingerprint: Some("SHA256:abc".to_string()),
+            read_only: Some(false),
+            verified: Some(true),
+            created_at: None,
+            updated_at: None,
+            url: None,
+        }
+    }
+
+    fn gpg_key() -> GPGKey {
+        GPGKey {
+            id: 1,
+            key_id: "ABCDEF01".to_string(),
+            public_key: None,
+            verified: Some(true),
+            can_sign: Some(true),
+            can_encrypt_comms: Some(true),
+            can_encrypt_storage: Some(true),
+            can_certify: Some(true),
+            created_at: None,
+            expires_at: None,
+        }
+    }
+
+    #[test]
+    fn renders_user_and_org_types() {
+        let organization = organization();
+        let rendered = render_organization(&organization);
+        assert!(rendered.contains("Organization: group"));
+        assert!(rendered.contains("Full name: Group"));
+        assert_eq!(render_organization_list(&[organization]), "group");
+        assert_eq!(render_organization_list(&[]), "No organizations found.");
+
+        let mut user = User {
+            id: 1,
+            login: Some("octocat".to_string()),
+            full_name: Some("Octo Cat".to_string()),
+            avatar_url: None,
+            html_url: Some("https://codeberg.org/octocat".to_string()),
+            description: None,
+            location: Some("The Internet".to_string()),
+            website: Some("https://octocat.example".to_string()),
+            email: None,
+            visibility: Some("public".to_string()),
+        };
+        let rendered = render_user(&user);
+        assert!(rendered.contains("User: octocat"));
+        assert!(rendered.contains("Location: The Internet"));
+        assert_eq!(render_user_list(&[user.clone()]), "octocat");
+        assert_eq!(render_user_list(&[]), "No users found.");
+
+        let rendered = render_ssh_key(&ssh_key());
+        assert!(rendered.contains("Key: 1"));
+        assert!(rendered.contains("Title: laptop"));
+        assert!(rendered.contains("Verified: true"));
+        assert_eq!(render_ssh_key_list(&[ssh_key()]), "#1 laptop");
+        assert_eq!(render_ssh_key_list(&[]), "No SSH keys found.");
+
+        let rendered = render_gpg_key(&gpg_key());
+        assert!(rendered.contains("Key: 1"));
+        assert!(rendered.contains("Key ID: ABCDEF01"));
+        assert!(rendered.contains("Can sign: true"));
+        assert_eq!(render_gpg_key_list(&[gpg_key()]), "#1 ABCDEF01");
+        assert_eq!(render_gpg_key_list(&[]), "No GPG keys found.");
+
+        user.login = None;
+        assert_eq!(render_user_list(&[user]), "-");
     }
 
     #[test]
