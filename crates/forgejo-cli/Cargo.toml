@@ -12,4 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-forgejo-cli-core = { path = "../forgejo-cli-core" }
+anyhow = "1.0.105"
+rpassword = "7.5.5"
+forgejo = { path = "../forgejo" }

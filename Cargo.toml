@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/forgejo-cli", "crates/forgejo-cli-core"]
+members = ["crates/forgejo-cli", "crates/forgejo"]
 
 [workspace.package]
 version = "0.1.0"
