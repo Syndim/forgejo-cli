@@ -432,6 +432,16 @@ pub struct User {
     pub full_name: Option<String>,
     pub avatar_url: Option<String>,
     pub html_url: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub website: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1831,6 +1841,197 @@ impl ForgejoClient {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Organization {
+    pub id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub full_name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub website: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub created: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CreateOrgOption {
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_admin_change_team_access: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublicKey {
+    pub id: i64,
+    pub title: String,
+    pub key: String,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    #[serde(default)]
+    pub verified: Option<bool>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateKeyOption {
+    pub title: String,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GPGKey {
+    pub id: i64,
+    pub key_id: String,
+    #[serde(default)]
+    pub public_key: Option<String>,
+    #[serde(default)]
+    pub verified: Option<bool>,
+    #[serde(default)]
+    pub can_sign: Option<bool>,
+    #[serde(default)]
+    pub can_encrypt_comms: Option<bool>,
+    #[serde(default)]
+    pub can_encrypt_storage: Option<bool>,
+    #[serde(default)]
+    pub can_certify: Option<bool>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateGPGKeyOption {
+    pub armored_public_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armored_signature: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UserSearchResults {
+    pub ok: bool,
+    pub data: Vec<User>,
+}
+
+impl ForgejoClient {
+    pub fn list_organizations(
+        &self,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Organization>, ApiError> {
+        self.get_page("/orgs", page, per_page)
+    }
+
+    pub fn list_authenticated_organizations(
+        &self,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Organization>, ApiError> {
+        self.get_page("/user/orgs", page, per_page)
+    }
+
+    pub fn get_organization(&self, owner: &str) -> Result<Organization, ApiError> {
+        self.get_json(&format!("/orgs/{owner}"))
+    }
+
+    pub fn create_organization(&self, payload: &CreateOrgOption) -> Result<Organization, ApiError> {
+        self.request(Method::Post, "/orgs", Some(payload))
+    }
+
+    pub fn list_organization_members(
+        &self,
+        owner: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<User>, ApiError> {
+        self.get_page(&format!("/orgs/{owner}/members"), page, per_page)
+    }
+
+    pub fn get_user(&self, username: &str) -> Result<User, ApiError> {
+        if username.eq_ignore_ascii_case("me") {
+            return self.get_json("/user");
+        }
+
+        self.get_json(&format!("/users/{username}"))
+    }
+
+    pub fn search_users(
+        &self,
+        query: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<User>, ApiError> {
+        let query = url::form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>();
+        let response: UserSearchResults = self.get_json(&format!(
+            "/users/search?q={query}&page={page}&limit={per_page}"
+        ))?;
+        Ok(response.data)
+    }
+
+    pub fn list_ssh_keys(&self) -> Result<Vec<PublicKey>, ApiError> {
+        self.get_json("/user/keys")
+    }
+
+    pub fn add_ssh_key(&self, payload: &CreateKeyOption) -> Result<PublicKey, ApiError> {
+        self.request(Method::Post, "/user/keys", Some(payload))
+    }
+
+    pub fn delete_ssh_key(&self, id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/user/keys/{id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn list_gpg_keys(&self) -> Result<Vec<GPGKey>, ApiError> {
+        self.get_json("/user/gpg_keys")
+    }
+
+    pub fn add_gpg_key(&self, payload: &CreateGPGKeyOption) -> Result<GPGKey, ApiError> {
+        self.request(Method::Post, "/user/gpg_keys", Some(payload))
+    }
+
+    pub fn delete_gpg_key(&self, id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/user/gpg_keys/{id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -2464,6 +2665,107 @@ mod tests {
             .download_artifact(&artifacts[0], &destination)
             .unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"artifact-content");
+    }
+
+    const ORG_JSON: &str = r##"{
+        "id": 1,
+        "username": "group",
+        "name": "group",
+        "full_name": "Group",
+        "description": "Organization",
+        "email": "group@example.com",
+        "website": "https://group.example",
+        "location": "Everywhere",
+        "visibility": "public",
+        "created": "2026-01-01T00:00:00Z"
+    }"##;
+
+    const SSH_KEY_JSON: &str = r##"{
+        "id": 1,
+        "title": "laptop",
+        "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ1",
+        "fingerprint": "SHA256:abc",
+        "read_only": false,
+        "verified": true,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z"
+    }"##;
+
+    const GPG_KEY_JSON: &str = r##"{
+        "id": 1,
+        "key_id": "ABCDEF01",
+        "public_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+        "verified": true,
+        "can_sign": true,
+        "can_encrypt_comms": true,
+        "can_encrypt_storage": true,
+        "can_certify": true,
+        "created_at": "2026-01-01T00:00:00Z",
+        "expires_at": null
+    }"##;
+
+    #[test]
+    fn manages_organizations_users_and_keys() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, &format!("[{ORG_JSON}]")),
+            response(200, ORG_JSON),
+            response(201, ORG_JSON),
+            response(200, &format!(r#"{{"ok":true,"data":[{USER_JSON}]}}"#)),
+            response(200, USER_JSON),
+            response(200, &format!("[{SSH_KEY_JSON}]")),
+            response(201, SSH_KEY_JSON),
+            response(204, ""),
+            response(200, &format!("[{GPG_KEY_JSON}]")),
+            response(201, GPG_KEY_JSON),
+            response(204, ""),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport);
+
+        let organizations = client.list_organizations(1, 30).unwrap();
+        assert_eq!(organizations.len(), 1);
+        assert_eq!(organizations[0].username, "group");
+
+        let organization = client.get_organization("group").unwrap();
+        assert_eq!(organization.username, "group");
+
+        let payload = CreateOrgOption {
+            username: "group".to_string(),
+            full_name: Some("Group".to_string()),
+            ..Default::default()
+        };
+        let created = client.create_organization(&payload).unwrap();
+        assert_eq!(created.username, "group");
+
+        let users = client.search_users("octocat", 1, 30).unwrap();
+        assert_eq!(users.len(), 1);
+
+        let user = client.get_user("octocat").unwrap();
+        assert_eq!(user.login.as_deref(), Some("octocat"));
+
+        let keys = client.list_ssh_keys().unwrap();
+        assert_eq!(keys.len(), 1);
+
+        let payload = CreateKeyOption {
+            title: "laptop".to_string(),
+            key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ1".to_string(),
+            read_only: Some(false),
+        };
+        let key = client.add_ssh_key(&payload).unwrap();
+        assert_eq!(key.id, 1);
+
+        client.delete_ssh_key(1).unwrap();
+
+        let gpg_keys = client.list_gpg_keys().unwrap();
+        assert_eq!(gpg_keys.len(), 1);
+
+        let payload = CreateGPGKeyOption {
+            armored_public_key: "-----BEGIN PGP PUBLIC KEY BLOCK-----".to_string(),
+            armored_signature: None,
+        };
+        let gpg_key = client.add_gpg_key(&payload).unwrap();
+        assert_eq!(gpg_key.key_id, "ABCDEF01");
+
+        client.delete_gpg_key(1).unwrap();
     }
 
     #[test]
