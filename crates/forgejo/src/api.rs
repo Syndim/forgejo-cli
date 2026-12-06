@@ -1529,6 +1529,308 @@ impl ForgejoClient {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRunStep {
+    pub name: String,
+    pub number: i64,
+    pub status: String,
+    #[serde(default)]
+    pub started: Option<String>,
+    #[serde(default)]
+    pub stopped: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRunJob {
+    pub id: i64,
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub run_id: Option<i64>,
+    #[serde(default)]
+    pub attempt: Option<i64>,
+    #[serde(default)]
+    pub task_id: Option<i64>,
+    #[serde(default)]
+    pub needs: Option<Vec<String>>,
+    #[serde(default)]
+    pub runs_on: Option<Vec<String>>,
+    #[serde(default)]
+    pub html_url: Option<String>,
+    #[serde(default)]
+    pub steps: Option<Vec<ActionRunStep>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRun {
+    pub id: i64,
+    pub title: String,
+    pub status: String,
+    pub workflow_id: String,
+    #[serde(default)]
+    pub index_in_repo: Option<i64>,
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub trigger_event: Option<String>,
+    #[serde(default)]
+    pub prettyref: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    #[serde(default)]
+    pub html_url: Option<String>,
+    #[serde(default)]
+    pub created: Option<String>,
+    #[serde(default)]
+    pub started: Option<String>,
+    #[serde(default)]
+    pub stopped: Option<String>,
+    #[serde(default)]
+    pub updated: Option<String>,
+    #[serde(default)]
+    pub duration: Option<i64>,
+    #[serde(default)]
+    pub is_fork_pull_request: Option<bool>,
+    #[serde(default)]
+    pub need_approval: Option<bool>,
+    #[serde(default)]
+    pub is_ref_deleted: Option<bool>,
+    #[serde(default)]
+    pub trigger_user: Option<User>,
+    #[serde(default)]
+    pub repository: Option<Repository>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionArtifact {
+    pub id: i64,
+    pub name: String,
+    pub run_id: i64,
+    pub size_in_bytes: i64,
+    pub archive_download_url: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub expired: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Content {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    #[serde(rename = "type")]
+    pub entry_type: String,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    pub html_url: Option<String>,
+    #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default)]
+    pub sha: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DispatchWorkflowOption {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub return_run_info: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ActionRunFilters {
+    pub statuses: Vec<String>,
+    pub events: Vec<String>,
+    pub run_number: Option<i64>,
+    pub head_sha: Option<String>,
+    pub reference: Option<String>,
+    pub workflow_id: Option<String>,
+    pub since: Option<String>,
+    pub before: Option<String>,
+}
+
+impl ActionRunFilters {
+    pub fn to_query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if !self.statuses.is_empty() {
+            query.append_pair("status", &self.statuses.join(","));
+        }
+        if !self.events.is_empty() {
+            query.append_pair("event", &self.events.join(","));
+        }
+        if let Some(value) = self.run_number {
+            query.append_pair("run_number", &value.to_string());
+        }
+        for (name, value) in [
+            ("head_sha", self.head_sha.as_deref()),
+            ("ref", self.reference.as_deref()),
+            ("workflow_id", self.workflow_id.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+
+        query.finish()
+    }
+}
+
+impl ForgejoClient {
+    pub fn list_workflow_files(
+        &self,
+        owner: &str,
+        repo: &str,
+        reference: Option<&str>,
+    ) -> Result<Vec<Content>, ApiError> {
+        let mut results = Vec::new();
+        for base in [".forgejo/workflows", ".gitea/workflows"] {
+            let path = if let Some(reference) = reference.filter(|value| !value.trim().is_empty()) {
+                format!(
+                    "/repos/{owner}/{repo}/contents/{base}?ref={}",
+                    url::form_urlencoded::byte_serialize(reference.as_bytes()).collect::<String>()
+                )
+            } else {
+                format!("/repos/{owner}/{repo}/contents/{base}")
+            };
+
+            match self.get_json::<Vec<Content>>(&path) {
+                Ok(mut files) => results.append(&mut files),
+                Err(ApiError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+
+        Ok(results)
+    }
+
+    pub fn get_workflow_file(
+        &self,
+        owner: &str,
+        repo: &str,
+        workflow_file: &str,
+        reference: Option<&str>,
+    ) -> Result<Content, ApiError> {
+        let path = if let Some(reference) = reference.filter(|value| !value.trim().is_empty()) {
+            format!(
+                "/repos/{owner}/{repo}/contents/{workflow_file}?ref={}",
+                url::form_urlencoded::byte_serialize(reference.as_bytes()).collect::<String>()
+            )
+        } else {
+            format!("/repos/{owner}/{repo}/contents/{workflow_file}")
+        };
+
+        self.get_json(&path)
+    }
+
+    pub fn dispatch_workflow(
+        &self,
+        owner: &str,
+        repo: &str,
+        workflow_file: &str,
+        payload: &DispatchWorkflowOption,
+    ) -> Result<Option<ActionRun>, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/actions/workflows/{workflow_file}/dispatches"),
+            Some(payload),
+        )
+    }
+
+    pub fn list_runs(
+        &self,
+        owner: &str,
+        repo: &str,
+        filters: &ActionRunFilters,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<ActionRun>, ApiError> {
+        let query = filters.to_query();
+        let path = if query.is_empty() {
+            format!("/repos/{owner}/{repo}/actions/runs")
+        } else {
+            format!("/repos/{owner}/{repo}/actions/runs?{query}")
+        };
+        self.get_page(&path, page, per_page)
+    }
+
+    pub fn get_run(&self, owner: &str, repo: &str, run_id: i64) -> Result<ActionRun, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/actions/runs/{run_id}"))
+    }
+
+    pub fn cancel_run(&self, owner: &str, repo: &str, run_id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/actions/runs/{run_id}/cancel"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn rerun_run(&self, owner: &str, repo: &str, run_id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/actions/runs/{run_id}/rerun"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn list_run_jobs(
+        &self,
+        owner: &str,
+        repo: &str,
+        run_id: i64,
+    ) -> Result<Vec<ActionRunJob>, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/actions/runs/{run_id}/jobs"))
+    }
+
+    pub fn get_job(&self, owner: &str, repo: &str, job_id: i64) -> Result<ActionRunJob, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/actions/jobs/{job_id}"))
+    }
+
+    pub fn list_run_artifacts(
+        &self,
+        owner: &str,
+        repo: &str,
+        run_id: i64,
+    ) -> Result<Vec<ActionArtifact>, ApiError> {
+        self.get_json(&format!(
+            "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts"
+        ))
+    }
+
+    pub fn download_artifact(
+        &self,
+        artifact: &ActionArtifact,
+        destination: &std::path::Path,
+    ) -> Result<(), ApiError> {
+        let response = self.transport.send(ApiRequest {
+            method: Method::Get,
+            url: artifact.archive_download_url.clone(),
+            headers: vec![("Accept".to_string(), "application/zip".to_string())],
+            body: None,
+        })?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        std::fs::write(destination, response.bytes)
+            .map_err(|error| ApiError::Transport(error.to_string()))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1999,6 +2301,170 @@ mod tests {
         "is_archived": false,
         "url": "https://codeberg.org/owner/repo/labels/1"
     }"##;
+
+    const RUN_JSON: &str = r##"{
+        "id": 1,
+        "title": "Build",
+        "status": "success",
+        "workflow_id": "build.yml",
+        "index_in_repo": 1,
+        "event": "push",
+        "trigger_event": "push",
+        "prettyref": "refs/heads/main",
+        "commit_sha": "abc123",
+        "html_url": "https://codeberg.org/owner/repo/actions/runs/1",
+        "created": "2026-01-01T00:00:00Z",
+        "started": "2026-01-01T00:00:01Z",
+        "stopped": "2026-01-01T00:01:00Z",
+        "updated": "2026-01-01T00:01:00Z",
+        "duration": 59000000000
+    }"##;
+
+    const RUN_JOB_JSON: &str = r##"{
+        "id": 1,
+        "name": "build",
+        "status": "success",
+        "run_id": 1,
+        "attempt": 1,
+        "task_id": 1,
+        "needs": [],
+        "runs_on": ["ubuntu-latest"],
+        "html_url": "https://codeberg.org/owner/repo/actions/runs/1/jobs/1",
+        "steps": [
+            {
+                "name": "Build",
+                "number": 1,
+                "status": "success",
+                "started": "2026-01-01T00:00:01Z",
+                "stopped": "2026-01-01T00:00:30Z"
+            }
+        ]
+    }"##;
+
+    const ARTIFACT_JSON: &str = r##"{
+        "id": 1,
+        "name": "build-output",
+        "run_id": 1,
+        "size_in_bytes": 1234,
+        "archive_download_url": "https://codeberg.org/owner/repo/actions/artifacts/1/zip",
+        "created_at": "2026-01-01T00:01:00Z",
+        "updated_at": "2026-01-01T00:01:00Z",
+        "expires_at": "2026-02-01T00:00:00Z",
+        "expired": false
+    }"##;
+
+    const CONTENT_JSON: &str = r##"{
+        "name": "build.yml",
+        "path": ".forgejo/workflows/build.yml",
+        "type": "file",
+        "kind": "file",
+        "content": "bmFtZTogQnVpbGQ=",
+        "encoding": "base64",
+        "download_url": "https://codeberg.org/owner/repo/raw/branch/main/.forgejo/workflows/build.yml",
+        "html_url": "https://codeberg.org/owner/repo/src/branch/main/.forgejo/workflows/build.yml",
+        "size": 12,
+        "sha": "abc123"
+    }"##;
+
+    #[test]
+    fn encodes_action_run_filters() {
+        let filters = ActionRunFilters {
+            statuses: vec!["success".to_string(), "failure".to_string()],
+            events: vec!["push".to_string(), "pull_request".to_string()],
+            run_number: Some(1),
+            head_sha: Some("abc123".to_string()),
+            reference: Some("refs/heads/main".to_string()),
+            workflow_id: Some("build.yml".to_string()),
+            since: None,
+            before: None,
+        };
+
+        let query = filters.to_query();
+        assert!(query.contains("status=success%2Cfailure"));
+        assert!(query.contains("event=push%2Cpull_request"));
+        assert!(query.contains("run_number=1"));
+        assert!(query.contains("head_sha=abc123"));
+        assert!(query.contains("ref=refs%2Fheads%2Fmain"));
+        assert!(query.contains("workflow_id=build.yml"));
+    }
+
+    #[test]
+    fn lists_workflow_files_dispatches_and_fetches_runs() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(404, r#"{"message":"not found"}"#),
+            response(200, &format!("[{CONTENT_JSON}]")),
+            response(200, CONTENT_JSON),
+            response(201, RUN_JSON),
+            response(200, &format!("[{RUN_JSON}]")),
+            response(200, RUN_JSON),
+            response(200, &format!("[{RUN_JOB_JSON}]")),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport);
+
+        let files = client
+            .list_workflow_files("owner", "repo", Some("main"))
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, ".forgejo/workflows/build.yml");
+
+        let file = client
+            .get_workflow_file(
+                "owner",
+                "repo",
+                ".forgejo/workflows/build.yml",
+                Some("main"),
+            )
+            .unwrap();
+        assert_eq!(file.path, ".forgejo/workflows/build.yml");
+
+        let dispatch = DispatchWorkflowOption {
+            reference: "main".to_string(),
+            inputs: Some(std::collections::BTreeMap::from([(
+                "environment".to_string(),
+                "production".to_string(),
+            )])),
+            return_run_info: Some(true),
+        };
+        let run = client
+            .dispatch_workflow("owner", "repo", ".forgejo/workflows/build.yml", &dispatch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.id, 1);
+
+        let filters = ActionRunFilters {
+            statuses: vec!["success".to_string()],
+            ..Default::default()
+        };
+        let runs = client.list_runs("owner", "repo", &filters, 1, 50).unwrap();
+        assert_eq!(runs.len(), 1);
+
+        let run = client.get_run("owner", "repo", 1).unwrap();
+        assert_eq!(run.status, "success");
+
+        let jobs = client.list_run_jobs("owner", "repo", 1).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].steps.as_ref().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn lists_and_downloads_run_artifacts() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(200, &format!("[{ARTIFACT_JSON}]")),
+            response(200, "artifact-content"),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport);
+
+        let artifacts = client.list_run_artifacts("owner", "repo", 1).unwrap();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].name, "build-output");
+
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("build-output.zip");
+        client
+            .download_artifact(&artifacts[0], &destination)
+            .unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"artifact-content");
+    }
 
     #[test]
     fn normalizes_label_colors() {
