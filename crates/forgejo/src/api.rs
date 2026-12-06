@@ -571,6 +571,17 @@ pub struct SetIssueLabelsOption {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullRequestBranchInfo {
+    pub label: String,
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub sha: String,
+    pub repo_id: i64,
+    #[serde(default)]
+    pub repo: Option<Repository>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PullRequest {
     pub id: i64,
     pub number: i64,
@@ -579,10 +590,235 @@ pub struct PullRequest {
     pub body: Option<String>,
     pub user: Option<User>,
     pub html_url: String,
+    pub url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub closed_at: Option<String>,
+    #[serde(default)]
+    pub merged_at: Option<String>,
+    #[serde(default)]
     pub merged: Option<bool>,
+    #[serde(default)]
     pub draft: Option<bool>,
+    #[serde(default)]
+    pub mergeable: Option<bool>,
+    #[serde(default)]
+    pub merge_commit_sha: Option<String>,
+    #[serde(default)]
+    pub merge_base: Option<String>,
+    #[serde(default)]
+    pub base: Option<PullRequestBranchInfo>,
+    #[serde(default)]
+    pub head: Option<PullRequestBranchInfo>,
+    #[serde(default)]
+    pub merged_by: Option<User>,
+    #[serde(default)]
+    pub assignees: Option<Vec<User>>,
+    #[serde(default)]
+    pub requested_reviewers: Option<Vec<User>>,
+    #[serde(default)]
+    pub labels: Option<Vec<Label>>,
+    #[serde(default)]
+    pub milestone: Option<Milestone>,
+    #[serde(default)]
+    pub diff_url: Option<String>,
+    #[serde(default)]
+    pub patch_url: Option<String>,
+    #[serde(default)]
+    pub comments: Option<i64>,
+    #[serde(default)]
+    pub review_comments: Option<i64>,
+    #[serde(default)]
+    pub additions: Option<i64>,
+    #[serde(default)]
+    pub deletions: Option<i64>,
+    #[serde(default)]
+    pub changed_files: Option<i64>,
+    #[serde(default)]
+    pub allow_maintainer_edit: Option<bool>,
+    #[serde(default)]
+    pub is_locked: Option<bool>,
+    #[serde(default)]
+    pub pin_order: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatePullRequestOption {
+    pub title: String,
+    pub base: String,
+    pub head: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+}
+
+impl CreatePullRequestOption {
+    pub fn new(title: impl Into<String>, base: impl Into<String>, head: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            base: base.into(),
+            head: head.into(),
+            body: None,
+            assignees: None,
+            labels: None,
+            milestone: None,
+            due_date: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EditPullRequestOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_maintainer_edit: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MergePullRequestOption {
+    #[serde(rename = "Do")]
+    pub do_method: String,
+    #[serde(rename = "MergeMessageField", skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "MergeTitleField", skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(rename = "MergeCommitID", skip_serializing_if = "Option::is_none")]
+    pub merge_commit_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_commit_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_branch_after_merge: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_merge: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_when_checks_succeed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatePullReviewOption {
+    pub event: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments: Option<Vec<CreatePullReviewCommentOption>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatePullReviewCommentOption {
+    pub body: String,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_position: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_position: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_lines_count: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PullRequestFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+impl PullRequestFilters {
+    pub fn to_query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = self
+            .state
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("state", value);
+        }
+        if let Some(value) = self
+            .sort
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            query.append_pair("sort", value);
+        }
+        if let Some(value) = self.milestone {
+            query.append_pair("milestone", &value.to_string());
+        }
+        if !self.labels.is_empty() {
+            query.append_pair(
+                "labels",
+                &self
+                    .labels
+                    .iter()
+                    .map(|label| label.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        for (name, value) in [
+            ("poster", self.poster.as_deref()),
+            ("base", self.base.as_deref()),
+            ("head", self.head.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                query.append_pair(name, value);
+            }
+        }
+
+        query.finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullReview {
+    pub id: i64,
+    pub state: String,
+    pub body: Option<String>,
+    pub user: Option<User>,
+    pub commit_id: Option<String>,
+    pub html_url: Option<String>,
+    pub pull_request_url: Option<String>,
+    pub submitted_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub official: Option<bool>,
+    #[serde(default)]
+    pub stale: Option<bool>,
+    #[serde(default)]
+    pub dismissed: Option<bool>,
+    #[serde(default)]
+    pub comments_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -825,6 +1061,98 @@ impl ForgejoClient {
         per_page: u32,
     ) -> Result<Vec<Label>, ApiError> {
         self.get_page(&format!("/repos/{owner}/{repo}/labels"), page, per_page)
+    }
+}
+
+impl ForgejoClient {
+    pub fn list_pull_requests(
+        &self,
+        owner: &str,
+        repo: &str,
+        filters: &PullRequestFilters,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<PullRequest>, ApiError> {
+        let query = filters.to_query();
+        let path = if query.is_empty() {
+            format!("/repos/{owner}/{repo}/pulls")
+        } else {
+            format!("/repos/{owner}/{repo}/pulls?{query}")
+        };
+        self.get_page(&path, page, per_page)
+    }
+
+    pub fn get_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+    ) -> Result<PullRequest, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/pulls/{index}"))
+    }
+
+    pub fn create_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreatePullRequestOption,
+    ) -> Result<PullRequest, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/pulls"),
+            Some(payload),
+        )
+    }
+
+    pub fn edit_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &EditPullRequestOption,
+    ) -> Result<PullRequest, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/pulls/{index}"),
+            Some(payload),
+        )
+    }
+
+    pub fn merge_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &MergePullRequestOption,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/pulls/{index}/merge"),
+            Some(payload),
+        )
+    }
+
+    pub fn create_pull_review(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        payload: &CreatePullReviewOption,
+    ) -> Result<PullReview, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/pulls/{index}/reviews"),
+            Some(payload),
+        )
+    }
+
+    pub fn list_pull_reviews(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+    ) -> Result<Vec<PullReview>, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/pulls/{index}/reviews"))
     }
 }
 
@@ -1131,6 +1459,191 @@ mod tests {
             .list_issues("owner", "repo", &filters, 1, 30)
             .unwrap();
         assert_eq!(issues.len(), 1);
+    }
+
+    const PR_JSON: &str = r##"{
+        "id": 1,
+        "number": 1,
+        "title": "Test pull request",
+        "state": "open",
+        "body": "Pull request body",
+        "user": {
+            "id": 1,
+            "login": "octocat"
+        },
+        "html_url": "https://codeberg.org/owner/repo/pulls/1",
+        "url": "https://codeberg.org/api/v1/repos/owner/repo/pulls/1",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z",
+        "closed_at": null,
+        "merged_at": null,
+        "merged": false,
+        "draft": false,
+        "mergeable": true,
+        "merge_base": "abc123",
+        "base": {
+            "label": "main",
+            "ref": "refs/heads/main",
+            "sha": "def456",
+            "repo_id": 1
+        },
+        "head": {
+            "label": "feature",
+            "ref": "refs/heads/feature",
+            "sha": "ghi789",
+            "repo_id": 1
+        },
+        "labels": [
+            {
+                "id": 1,
+                "name": "enhancement",
+                "color": "#00ff00"
+            }
+        ]
+    }"##;
+
+    const REVIEW_JSON: &str = r##"{
+        "id": 1,
+        "state": "APPROVED",
+        "body": "Looks good",
+        "user": {
+            "id": 1,
+            "login": "reviewer"
+        },
+        "commit_id": "abc123",
+        "html_url": "https://codeberg.org/owner/repo/pulls/1#review-1",
+        "pull_request_url": "https://codeberg.org/owner/repo/pulls/1",
+        "submitted_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "official": true,
+        "stale": false,
+        "dismissed": false,
+        "comments_count": 0
+    }"##;
+
+    #[test]
+    fn encodes_pull_request_filters() {
+        let filters = PullRequestFilters {
+            state: Some("open".to_string()),
+            sort: Some("recentupdate".to_string()),
+            milestone: Some(1),
+            labels: vec![1, 2],
+            poster: Some("octocat".to_string()),
+            base: Some("main".to_string()),
+            head: Some("feature".to_string()),
+        };
+
+        let query = filters.to_query();
+        assert!(query.contains("state=open"));
+        assert!(query.contains("sort=recentupdate"));
+        assert!(query.contains("milestone=1"));
+        assert!(query.contains("labels=1%2C2"));
+        assert!(query.contains("poster=octocat"));
+        assert!(query.contains("base=main"));
+        assert!(query.contains("head=feature"));
+    }
+
+    #[test]
+    fn gets_and_lists_pull_requests() {
+        let transport = Arc::new(MockTransport::new(vec![response(200, PR_JSON)]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let pr = client.get_pull_request("owner", "repo", 1).unwrap();
+
+        assert_eq!(pr.number, 1);
+        assert_eq!(pr.title, "Test pull request");
+        assert_eq!(pr.state, "open");
+        assert_eq!(pr.body.as_deref(), Some("Pull request body"));
+        assert_eq!(pr.user.as_ref().unwrap().login.as_deref(), Some("octocat"));
+        assert_eq!(pr.base.as_ref().unwrap().label, "main");
+        assert_eq!(pr.head.as_ref().unwrap().label, "feature");
+        assert_eq!(pr.mergeable, Some(true));
+        assert_eq!(pr.merged, Some(false));
+        assert_eq!(pr.draft, Some(false));
+
+        let transport = Arc::new(MockTransport::new(vec![response(
+            200,
+            &format!("[{PR_JSON}]"),
+        )]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let filters = PullRequestFilters {
+            state: Some("open".to_string()),
+            ..Default::default()
+        };
+        let prs = client
+            .list_pull_requests("owner", "repo", &filters, 1, 30)
+            .unwrap();
+        assert_eq!(prs.len(), 1);
+    }
+
+    #[test]
+    fn creates_edits_merges_and_reviews_pull_requests() {
+        let transport = Arc::new(MockTransport::new(vec![
+            response(201, PR_JSON),
+            response(200, PR_JSON),
+            response(200, ""),
+            response(200, REVIEW_JSON),
+        ]));
+        let client = ForgejoClient::with_transport(auth(), transport.clone());
+        let payload = CreatePullRequestOption::new("Test pull request", "main", "feature");
+
+        let pr = client
+            .create_pull_request("owner", "repo", &payload)
+            .unwrap();
+        assert_eq!(pr.number, 1);
+
+        let edit = EditPullRequestOption {
+            state: Some("closed".to_string()),
+            ..Default::default()
+        };
+        let edited = client.edit_pull_request("owner", "repo", 1, &edit).unwrap();
+        assert_eq!(edited.state, "open");
+
+        let merge = MergePullRequestOption {
+            do_method: "squash".to_string(),
+            message: None,
+            title: None,
+            merge_commit_id: None,
+            head_commit_id: None,
+            delete_branch_after_merge: Some(true),
+            force_merge: Some(false),
+            merge_when_checks_succeed: Some(false),
+        };
+        client
+            .merge_pull_request("owner", "repo", 1, &merge)
+            .unwrap();
+
+        let review = CreatePullReviewOption {
+            event: "APPROVED".to_string(),
+            body: Some("Looks good".to_string()),
+            commit_id: Some("abc123".to_string()),
+            comments: None,
+        };
+        let review = client
+            .create_pull_review("owner", "repo", 1, &review)
+            .unwrap();
+        assert_eq!(review.id, 1);
+
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].method, Method::Post);
+        assert_eq!(
+            requests[0].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/pulls"
+        );
+        assert_eq!(requests[1].method, Method::Patch);
+        assert_eq!(
+            requests[1].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/pulls/1"
+        );
+        assert_eq!(requests[2].method, Method::Post);
+        assert_eq!(
+            requests[2].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/pulls/1/merge"
+        );
+        assert_eq!(requests[3].method, Method::Post);
+        assert_eq!(
+            requests[3].url,
+            "https://codeberg.org/api/v1/repos/owner/repo/pulls/1/reviews"
+        );
     }
 
     #[test]
