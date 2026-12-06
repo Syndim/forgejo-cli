@@ -22,6 +22,9 @@ enum Command {
     Auth(AuthCommand),
     /// Manage Forgejo issues.
     Issue(IssueCommand),
+    /// Manage Forgejo pull requests.
+    #[command(name = "pr")]
+    PullRequest(PullRequestCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -183,8 +186,10 @@ use std::path::Path;
 use std::process::Command as ProcessCommand;
 
 use forgejo::api::{
-    Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateRepoOption,
-    EditIssueOption, EditRepoOption, ForgejoClient, Issue, IssueFilters, Repository,
+    Comment, CreateForkOption, CreateIssueCommentOption, CreateIssueOption,
+    CreatePullRequestOption, CreatePullReviewOption, CreateRepoOption, EditIssueOption,
+    EditPullRequestOption, EditRepoOption, ForgejoClient, Issue, IssueFilters,
+    MergePullRequestOption, PullRequest, PullRequestFilters, PullReview, Repository,
     SetIssueLabelsOption,
 };
 use forgejo::context::{
@@ -777,10 +782,10 @@ enum IssueSubcommand {
     },
     /// Show one issue.
     View {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Select a named Git remote.
         #[arg(long)]
         remote: Option<String>,
@@ -830,10 +835,10 @@ enum IssueSubcommand {
     },
     /// Comment on an issue.
     Comment {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Comment body.
         body: Option<String>,
         /// Read the comment body from a file, or `-` for stdin.
@@ -851,10 +856,10 @@ enum IssueSubcommand {
     },
     /// Close an issue.
     Close {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Select a named Git remote.
         #[arg(long)]
         remote: Option<String>,
@@ -867,10 +872,10 @@ enum IssueSubcommand {
     },
     /// Reopen an issue.
     Reopen {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Select a named Git remote.
         #[arg(long)]
         remote: Option<String>,
@@ -883,10 +888,10 @@ enum IssueSubcommand {
     },
     /// Edit issue metadata.
     Edit {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// New issue title.
         #[arg(long)]
         title: Option<String>,
@@ -917,10 +922,10 @@ enum IssueSubcommand {
     },
     /// Assign users to an issue.
     Assign {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Assignees, repeated for each user.
         #[arg(long = "assignee", required = true)]
         assignees: Vec<String>,
@@ -936,10 +941,10 @@ enum IssueSubcommand {
     },
     /// Replace the labels on an issue.
     Label {
+        /// Issue or pull request number.
+        number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
         repository: Option<String>,
-        /// Issue number.
-        number: i64,
         /// Labels, repeated for each label.
         #[arg(long = "label")]
         labels: Vec<String>,
@@ -1462,6 +1467,823 @@ fn issue_label(
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum PullRequestSubcommand {
+    /// List pull requests.
+    List {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Pull request state.
+        #[arg(long, default_value = "open")]
+        state: String,
+        /// Sort order.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Milestone ID.
+        #[arg(long)]
+        milestone: Option<i64>,
+        /// Label IDs, repeated for each label.
+        #[arg(long = "label")]
+        labels: Vec<i64>,
+        /// Filter by pull request author.
+        #[arg(long)]
+        author: Option<String>,
+        /// Filter by base branch.
+        #[arg(long)]
+        base: Option<String>,
+        /// Filter by head branch.
+        #[arg(long)]
+        head: Option<String>,
+        /// Open the pull request list in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(long, default_value = "30")]
+        limit: u32,
+    },
+    /// Show one pull request.
+    View {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Open the pull request in a browser.
+        #[arg(long)]
+        web: bool,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a pull request.
+    Create {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Pull request title. Defaults to the current branch name.
+        #[arg(long)]
+        title: Option<String>,
+        /// Pull request body.
+        #[arg(long)]
+        body: Option<String>,
+        /// Read the pull request body from a file, or `-` for stdin.
+        #[arg(long)]
+        body_file: Option<String>,
+        /// Base branch. Defaults to the repository default branch.
+        #[arg(long)]
+        base: Option<String>,
+        /// Head branch or `owner:branch`. Defaults to the current branch.
+        #[arg(long)]
+        head: Option<String>,
+        /// Assignees, repeated for each user.
+        #[arg(long = "assignee")]
+        assignees: Vec<String>,
+        /// Labels, repeated for each label.
+        #[arg(long = "label")]
+        labels: Vec<String>,
+        /// Milestone ID.
+        #[arg(long)]
+        milestone: Option<i64>,
+        /// Create the pull request as a draft.
+        #[arg(long)]
+        draft: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check out a pull request locally.
+    Checkout {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Comment on a pull request.
+    Comment {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Comment body.
+        body: Option<String>,
+        /// Read the comment body from a file, or `-` for stdin.
+        #[arg(long)]
+        body_file: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print comment data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a pull request.
+    Close {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reopen a pull request.
+    Reopen {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Merge a pull request.
+    Merge {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Merge method.
+        #[arg(long, value_enum, default_value = "merge")]
+        method: PullRequestMergeMethod,
+        /// Merge commit message.
+        #[arg(long)]
+        message: Option<String>,
+        /// Merge commit title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Explicit merge commit ID for manual merges.
+        #[arg(long)]
+        commit: Option<String>,
+        /// Delete the head branch after merging.
+        #[arg(long)]
+        delete_branch: bool,
+        /// Force the merge even if checks have not passed.
+        #[arg(long)]
+        force: bool,
+        /// Queue the merge until checks succeed.
+        #[arg(long)]
+        when_checks_succeed: bool,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Move a draft pull request to ready for review.
+    Ready {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print pull request data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Submit or inspect a pull request review.
+    Review {
+        /// Issue or pull request number.
+        number: i64,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        repository: Option<String>,
+        /// Review action.
+        #[arg(long, value_enum)]
+        action: PullReviewAction,
+        /// Review body.
+        #[arg(long)]
+        body: Option<String>,
+        /// Read the review body from a file, or `-` for stdin.
+        #[arg(long)]
+        body_file: Option<String>,
+        /// Commit ID to review.
+        #[arg(long)]
+        commit: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print review data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct PullRequestCommand {
+    #[command(subcommand)]
+    command: PullRequestSubcommand,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum PullRequestMergeMethod {
+    Merge,
+    Rebase,
+    RebaseMerge,
+    Squash,
+    FastForwardOnly,
+    ManuallyMerged,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum PullReviewAction {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+fn current_git_branch() -> anyhow::Result<String> {
+    let output = ProcessCommand::new("git")
+        .args(["branch", "--show-current"])
+        .output()
+        .context("failed to determine the current Git branch")?;
+    if !output.status.success() {
+        bail!(
+            "git branch --show-current failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if branch.is_empty() {
+        bail!("could not determine the current Git branch; use --head");
+    }
+
+    Ok(branch)
+}
+
+fn git_is_dirty() -> anyhow::Result<bool> {
+    let output = ProcessCommand::new("git")
+        .args(["status", "--porcelain"])
+        .output()
+        .context("failed to inspect the Git working tree")?;
+    if !output.status.success() {
+        bail!(
+            "git status --porcelain failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+
+    Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
+fn render_pull_request(pr: &PullRequest) -> String {
+    let labels = pr
+        .labels
+        .as_ref()
+        .map(|labels| {
+            labels
+                .iter()
+                .map(|label| label.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    let draft_marker = if pr.draft.unwrap_or(false) {
+        " [draft]"
+    } else {
+        ""
+    };
+
+    [
+        format!(
+            "#{number} {title}{draft_marker} [{state}]",
+            number = pr.number,
+            title = pr.title,
+            draft_marker = draft_marker,
+            state = pr.state
+        ),
+        format!(
+            "Author: {}",
+            pr.user
+                .as_ref()
+                .and_then(|user| user.login.as_deref())
+                .unwrap_or("-")
+        ),
+        format!(
+            "Base: {}",
+            pr.base
+                .as_ref()
+                .map(|base| base.label.as_str())
+                .unwrap_or("-")
+        ),
+        format!(
+            "Head: {}",
+            pr.head
+                .as_ref()
+                .map(|head| head.label.as_str())
+                .unwrap_or("-")
+        ),
+        format!(
+            "Mergeable: {}",
+            pr.mergeable
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "-".to_string())
+        ),
+        format!("Merged: {}", pr.merged.unwrap_or(false)),
+        format!("Labels: {labels}"),
+        format!("Created: {}", pr.created_at),
+        format!("Updated: {}", pr.updated_at),
+        format!("URL: {}", pr.html_url),
+        pr.body.as_deref().unwrap_or("").to_string(),
+    ]
+    .join("\n")
+}
+
+fn render_pull_request_list(prs: &[PullRequest]) -> String {
+    if prs.is_empty() {
+        return "No pull requests found.".to_string();
+    }
+
+    prs.iter()
+        .map(|pr| {
+            let draft_marker = if pr.draft.unwrap_or(false) {
+                " [draft]"
+            } else {
+                ""
+            };
+            format!(
+                "#{number} {title}{draft_marker} [{state}]",
+                number = pr.number,
+                title = pr.title,
+                draft_marker = draft_marker,
+                state = pr.state
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_pull_review(review: &PullReview) -> String {
+    [
+        format!("Review: {}", review.id),
+        format!("State: {}", review.state),
+        format!(
+            "Author: {}",
+            review
+                .user
+                .as_ref()
+                .and_then(|user| user.login.as_deref())
+                .unwrap_or("-")
+        ),
+        format!("URL: {}", review.html_url.as_deref().unwrap_or("-")),
+        String::new(),
+        review.body.as_deref().unwrap_or("").to_string(),
+    ]
+    .join("\n")
+}
+
+fn pr_filters(
+    state: String,
+    sort: Option<String>,
+    milestone: Option<i64>,
+    labels: Vec<i64>,
+    author: Option<String>,
+    base: Option<String>,
+    head: Option<String>,
+) -> PullRequestFilters {
+    PullRequestFilters {
+        state: Some(state),
+        sort,
+        milestone,
+        labels,
+        poster: author,
+        base,
+        head,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pr_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    filters: PullRequestFilters,
+    web: bool,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if web {
+        let url = format!(
+            "{}/{owner}/{repo}/pulls",
+            client.base_url().trim_end_matches('/')
+        );
+        open_url(&url)?;
+        return Ok(());
+    }
+
+    let prs = client.list_pull_requests(&owner, &repo, &filters, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&prs)?);
+    } else {
+        println!("{}", render_pull_request_list(&prs));
+    }
+
+    Ok(())
+}
+
+fn pr_view(
+    repository: Option<String>,
+    number: i64,
+    remote: Option<String>,
+    host: Option<String>,
+    web: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let pr = client.get_pull_request(&owner, &repo, number)?;
+    if web {
+        open_url(&pr.html_url)?;
+        return Ok(());
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&pr)?);
+    } else {
+        println!("{}", render_pull_request(&pr));
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pr_create(
+    repository: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
+    body_file: Option<String>,
+    base: Option<String>,
+    head: Option<String>,
+    assignees: Vec<String>,
+    labels: Vec<String>,
+    milestone: Option<i64>,
+    draft: bool,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let repository_info = client.get_repository(&owner, &repo)?;
+    let head = head.unwrap_or_else(|| current_git_branch().expect("current branch"));
+    let title = title.unwrap_or_else(|| head.clone());
+    let base = base.or(repository_info.default_branch).context(
+        "no base branch was provided and the repository did not report a default branch",
+    )?;
+    let body = if body.is_some() || body_file.is_some() || !std::io::stdin().is_terminal() {
+        Some(read_text(body, body_file, "pull request body")?)
+    } else {
+        None
+    };
+    let label_ids = resolve_label_ids(&labels, &client, &owner, &repo)?;
+    let mut payload = CreatePullRequestOption::new(title, base, head);
+    payload.body = body;
+    payload.assignees = Some(assignees).filter(|assignees| !assignees.is_empty());
+    payload.labels = Some(label_ids).filter(|labels| !labels.is_empty());
+    payload.milestone = milestone;
+    if draft {
+        payload.title = format!("WIP: {}", payload.title);
+    }
+
+    let pr = client.create_pull_request(&owner, &repo, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&pr)?);
+    } else {
+        println!("Created #{number}", number = pr.number);
+    }
+
+    Ok(())
+}
+
+fn pr_checkout(
+    repository: Option<String>,
+    number: i64,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let pr = client.get_pull_request(&owner, &repo, number)?;
+    let head = pr
+        .head
+        .context("the pull request did not report a head branch")?;
+    let branch = format!("forgejo/pr/{number}");
+
+    if git_is_dirty()? {
+        bail!(
+            "the working tree is dirty; commit or stash changes before checking out a pull request"
+        );
+    }
+
+    let fetch_status = ProcessCommand::new("git")
+        .arg("fetch")
+        .arg("origin")
+        .arg(format!("+refs/pull/{number}/head:refs/heads/{branch}"))
+        .status()
+        .context("failed to start git fetch")?;
+    if !fetch_status.success() {
+        bail!("git fetch exited with {fetch_status}");
+    }
+
+    let checkout_status = ProcessCommand::new("git")
+        .args(["checkout", &branch])
+        .status()
+        .context("failed to start git checkout")?;
+    if !checkout_status.success() {
+        bail!("git checkout exited with {checkout_status}");
+    }
+
+    println!("Checked out #{number} as {branch} from {}", head.label);
+    Ok(())
+}
+
+fn pr_comment(
+    repository: Option<String>,
+    number: i64,
+    body: Option<String>,
+    body_file: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let body = read_text(body, body_file, "comment body")?;
+    let payload = CreateIssueCommentOption { body };
+    let comment = client.create_issue_comment(&owner, &repo, number, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&comment)?);
+    } else {
+        println!("{}", render_comment(&comment));
+    }
+
+    Ok(())
+}
+
+fn pr_set_state(
+    repository: Option<String>,
+    number: i64,
+    state: &str,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let payload = EditPullRequestOption {
+        state: Some(state.to_string()),
+        ..Default::default()
+    };
+    let pr = client.edit_pull_request(&owner, &repo, number, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&pr)?);
+    } else {
+        println!("#{number} {state}", number = pr.number, state = pr.state);
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pr_merge(
+    repository: Option<String>,
+    number: i64,
+    method: PullRequestMergeMethod,
+    message: Option<String>,
+    title: Option<String>,
+    commit: Option<String>,
+    delete_branch: bool,
+    force: bool,
+    when_checks_succeed: bool,
+    yes: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Merge #{number}? Type yes to confirm:"))? {
+        bail!("pull request merge was not confirmed");
+    }
+
+    let do_method = match method {
+        PullRequestMergeMethod::Merge => "merge",
+        PullRequestMergeMethod::Rebase => "rebase",
+        PullRequestMergeMethod::RebaseMerge => "rebase-merge",
+        PullRequestMergeMethod::Squash => "squash",
+        PullRequestMergeMethod::FastForwardOnly => "fast-forward-only",
+        PullRequestMergeMethod::ManuallyMerged => "manually-merged",
+    };
+    let payload = MergePullRequestOption {
+        do_method: do_method.to_string(),
+        message,
+        title,
+        merge_commit_id: commit,
+        head_commit_id: None,
+        delete_branch_after_merge: Some(delete_branch),
+        force_merge: Some(force),
+        merge_when_checks_succeed: Some(when_checks_succeed),
+    };
+
+    client.merge_pull_request(&owner, &repo, number, &payload)?;
+    println!("Merged #{number}");
+    Ok(())
+}
+
+fn pr_ready(
+    repository: Option<String>,
+    number: i64,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let pr = client.get_pull_request(&owner, &repo, number)?;
+    let title = pr
+        .title
+        .strip_prefix("WIP: ")
+        .unwrap_or(pr.title.strip_prefix("Draft: ").unwrap_or(&pr.title));
+    let payload = EditPullRequestOption {
+        title: Some(title.to_string()),
+        ..Default::default()
+    };
+    let updated = client.edit_pull_request(&owner, &repo, number, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        println!("#{number} is ready for review", number = updated.number);
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pr_review(
+    repository: Option<String>,
+    number: i64,
+    action: PullReviewAction,
+    body: Option<String>,
+    body_file: Option<String>,
+    commit: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let body = if body.is_some() || body_file.is_some() {
+        Some(read_text(body, body_file, "review body")?)
+    } else {
+        None
+    };
+    let event = match action {
+        PullReviewAction::Approve => "APPROVED",
+        PullReviewAction::RequestChanges => "REQUEST_CHANGES",
+        PullReviewAction::Comment => "COMMENT",
+    };
+    let payload = CreatePullReviewOption {
+        event: event.to_string(),
+        body,
+        commit_id: commit,
+        comments: None,
+    };
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let review = client.create_pull_review(&owner, &repo, number, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&review)?);
+    } else {
+        println!("{}", render_pull_review(&review));
+    }
+
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -1583,6 +2405,135 @@ fn main() -> anyhow::Result<()> {
                 host,
                 json,
             } => issue_label(repository, number, labels, clear, remote, host, json),
+        },
+        Command::PullRequest(pull_request) => match pull_request.command {
+            PullRequestSubcommand::List {
+                repository,
+                remote,
+                host,
+                state,
+                sort,
+                milestone,
+                labels,
+                author,
+                base,
+                head,
+                web,
+                json,
+                page,
+                limit,
+            } => pr_list(
+                repository,
+                remote,
+                host,
+                pr_filters(state, sort, milestone, labels, author, base, head),
+                web,
+                json,
+                page,
+                limit,
+            ),
+            PullRequestSubcommand::View {
+                repository,
+                number,
+                remote,
+                host,
+                web,
+                json,
+            } => pr_view(repository, number, remote, host, web, json),
+            PullRequestSubcommand::Create {
+                repository,
+                title,
+                body,
+                body_file,
+                base,
+                head,
+                assignees,
+                labels,
+                milestone,
+                draft,
+                remote,
+                host,
+                json,
+            } => pr_create(
+                repository, title, body, body_file, base, head, assignees, labels, milestone,
+                draft, remote, host, json,
+            ),
+            PullRequestSubcommand::Checkout {
+                repository,
+                number,
+                remote,
+                host,
+            } => pr_checkout(repository, number, remote, host),
+            PullRequestSubcommand::Comment {
+                repository,
+                number,
+                body,
+                body_file,
+                remote,
+                host,
+                json,
+            } => pr_comment(repository, number, body, body_file, remote, host, json),
+            PullRequestSubcommand::Close {
+                repository,
+                number,
+                remote,
+                host,
+                json,
+            } => pr_set_state(repository, number, "closed", remote, host, json),
+            PullRequestSubcommand::Reopen {
+                repository,
+                number,
+                remote,
+                host,
+                json,
+            } => pr_set_state(repository, number, "open", remote, host, json),
+            PullRequestSubcommand::Merge {
+                repository,
+                number,
+                method,
+                message,
+                title,
+                commit,
+                delete_branch,
+                force,
+                when_checks_succeed,
+                yes,
+                remote,
+                host,
+            } => pr_merge(
+                repository,
+                number,
+                method,
+                message,
+                title,
+                commit,
+                delete_branch,
+                force,
+                when_checks_succeed,
+                yes,
+                remote,
+                host,
+            ),
+            PullRequestSubcommand::Ready {
+                repository,
+                number,
+                remote,
+                host,
+                json,
+            } => pr_ready(repository, number, remote, host, json),
+            PullRequestSubcommand::Review {
+                repository,
+                number,
+                action,
+                body,
+                body_file,
+                commit,
+                remote,
+                host,
+                json,
+            } => pr_review(
+                repository, number, action, body, body_file, commit, remote, host, json,
+            ),
         },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
@@ -1769,6 +2720,83 @@ mod tests {
         assert!(rendered.contains("Labels: bug"));
         assert!(rendered.contains("Milestone: v1.0"));
         assert!(rendered.contains("Issue body"));
+    }
+
+    fn pull_request() -> PullRequest {
+        PullRequest {
+            id: 1,
+            number: 1,
+            title: "Test pull request".to_string(),
+            state: "open".to_string(),
+            body: Some("Pull request body".to_string()),
+            user: Some(User {
+                id: 1,
+                login: Some("octocat".to_string()),
+                full_name: None,
+                avatar_url: None,
+                html_url: None,
+            }),
+            html_url: "https://codeberg.org/owner/repo/pulls/1".to_string(),
+            url: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-02T00:00:00Z".to_string(),
+            closed_at: None,
+            merged_at: None,
+            merged: Some(false),
+            draft: Some(true),
+            mergeable: Some(true),
+            merge_commit_sha: None,
+            merge_base: None,
+            base: Some(forgejo::api::PullRequestBranchInfo {
+                label: "main".to_string(),
+                reference: "refs/heads/main".to_string(),
+                sha: "abc123".to_string(),
+                repo_id: 1,
+                repo: None,
+            }),
+            head: Some(forgejo::api::PullRequestBranchInfo {
+                label: "feature".to_string(),
+                reference: "refs/heads/feature".to_string(),
+                sha: "def456".to_string(),
+                repo_id: 1,
+                repo: None,
+            }),
+            merged_by: None,
+            assignees: None,
+            requested_reviewers: None,
+            labels: None,
+            milestone: None,
+            diff_url: None,
+            patch_url: None,
+            comments: None,
+            review_comments: None,
+            additions: None,
+            deletions: None,
+            changed_files: None,
+            allow_maintainer_edit: None,
+            is_locked: None,
+            pin_order: None,
+        }
+    }
+
+    #[test]
+    fn renders_pull_request() {
+        let rendered = render_pull_request(&pull_request());
+        assert!(rendered.contains("#1 Test pull request [draft] [open]"));
+        assert!(rendered.contains("Author: octocat"));
+        assert!(rendered.contains("Base: main"));
+        assert!(rendered.contains("Head: feature"));
+        assert!(rendered.contains("Mergeable: true"));
+        assert!(rendered.contains("Pull request body"));
+    }
+
+    #[test]
+    fn renders_pull_request_list() {
+        assert_eq!(
+            render_pull_request_list(&[pull_request()]),
+            "#1 Test pull request [draft] [open]"
+        );
+        assert_eq!(render_pull_request_list(&[]), "No pull requests found.");
     }
 
     #[test]
