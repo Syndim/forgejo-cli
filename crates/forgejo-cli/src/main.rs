@@ -69,7 +69,7 @@ enum Command {
     /// Generate shell completion scripts.
     Completion {
         /// Target shell.
-        #[arg(value_enum)]
+        #[arg(short = 's', long = "shell", value_enum)]
         shell: Shell,
     },
     /// Open Forgejo pages in a browser.
@@ -81,7 +81,7 @@ enum Command {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Manage Forgejo repositories.
@@ -99,7 +99,7 @@ enum AuthSubcommand {
     /// Store a token for a Forgejo host.
     Login {
         /// Forgejo base URL, for example `https://codeberg.org`.
-        #[arg(long)]
+        #[arg(long = "hostname", alias = "host")]
         host: Option<String>,
         /// Forgejo access token. Omit to enter the token interactively.
         #[arg(long)]
@@ -108,19 +108,19 @@ enum AuthSubcommand {
     /// Show configured hosts and authentication status.
     Status {
         /// Show status for a single host instead of all configured hosts.
-        #[arg(long)]
+        #[arg(long = "hostname", alias = "host")]
         host: Option<String>,
     },
     /// Remove the stored token for a Forgejo host.
     Logout {
         /// Forgejo base URL. Defaults to the active host.
-        #[arg(long)]
+        #[arg(long = "hostname", alias = "host")]
         host: Option<String>,
     },
     /// Configure Git credential handling for Forgejo HTTPS remotes.
     SetupGit {
         /// Forgejo base URL. Defaults to the active host.
-        #[arg(long)]
+        #[arg(long = "hostname", alias = "host")]
         host: Option<String>,
     },
     /// Emit a Git credential response.
@@ -261,6 +261,7 @@ enum RepoSubcommand {
     /// Show a repository.
     View {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -294,7 +295,7 @@ enum RepoSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Create a repository.
@@ -323,6 +324,7 @@ enum RepoSubcommand {
     /// Fork a repository.
     Fork {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -343,6 +345,7 @@ enum RepoSubcommand {
     /// Clone a repository.
     Clone {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Destination directory. Defaults to the repository name.
         directory: Option<String>,
@@ -362,6 +365,7 @@ enum RepoSubcommand {
     /// Archive a repository.
     Archive {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -376,6 +380,7 @@ enum RepoSubcommand {
     /// Unarchive a repository.
     Unarchive {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -390,6 +395,7 @@ enum RepoSubcommand {
     /// Delete a repository.
     Delete {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -792,6 +798,7 @@ enum IssueSubcommand {
     /// List issues in a repository.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -800,19 +807,19 @@ enum IssueSubcommand {
         #[arg(long)]
         host: Option<String>,
         /// Issue state.
-        #[arg(long, default_value = "open")]
+        #[arg(short = 's', long, default_value = "open")]
         state: String,
         /// Filter by one or more label names, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Search text.
-        #[arg(long)]
+        #[arg(short = 'S', long)]
         search: Option<String>,
         /// Filter by issue or pull request type.
-        #[arg(long, default_value = "issues")]
+        #[arg(long = "type", default_value = "issues")]
         kind: String,
         /// Filter by one or more milestones, repeated for each milestone.
-        #[arg(long = "milestone")]
+        #[arg(short = 'm', long = "milestone")]
         milestones: Vec<String>,
         /// Only include issues updated at or after this RFC 3339 timestamp.
         #[arg(long)]
@@ -821,10 +828,10 @@ enum IssueSubcommand {
         #[arg(long)]
         before: Option<String>,
         /// Filter by issue author.
-        #[arg(long)]
+        #[arg(short = 'A', long)]
         author: Option<String>,
         /// Filter by assignee.
-        #[arg(long)]
+        #[arg(short = 'a', long)]
         assignee: Option<String>,
         /// Filter by users mentioned in the issue.
         #[arg(long)]
@@ -837,7 +844,7 @@ enum IssueSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Show one issue.
@@ -845,6 +852,7 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -864,18 +872,19 @@ enum IssueSubcommand {
         /// Issue title.
         title: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Issue body.
-        #[arg(long)]
+        #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the issue body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// Assignees, repeated for each user.
-        #[arg(long = "assignee")]
+        #[arg(short = 'a', long = "assignee")]
         assignees: Vec<String>,
         /// Labels, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Milestone ID.
         #[arg(long)]
@@ -898,11 +907,12 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Comment body.
         body: Option<String>,
         /// Read the comment body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -919,6 +929,7 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -935,6 +946,7 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -951,21 +963,22 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// New issue title.
-        #[arg(long)]
+        #[arg(short = 't', long)]
         title: Option<String>,
         /// New issue body.
-        #[arg(long)]
+        #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the issue body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// New issue state.
         #[arg(long)]
         state: Option<String>,
         /// Assignees, repeated for each user.
-        #[arg(long = "assignee")]
+        #[arg(short = 'a', long = "assignee")]
         assignees: Vec<String>,
         /// Milestone ID.
         #[arg(long)]
@@ -985,6 +998,7 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Assignees, repeated for each user.
         #[arg(long = "assignee", required = true)]
@@ -1004,9 +1018,10 @@ enum IssueSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Labels, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Remove all labels.
         #[arg(long)]
@@ -1532,6 +1547,7 @@ enum PullRequestSubcommand {
     /// List pull requests.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1540,7 +1556,7 @@ enum PullRequestSubcommand {
         #[arg(long)]
         host: Option<String>,
         /// Pull request state.
-        #[arg(long, default_value = "open")]
+        #[arg(short = 's', long, default_value = "open")]
         state: String,
         /// Sort order.
         #[arg(long)]
@@ -1552,7 +1568,7 @@ enum PullRequestSubcommand {
         #[arg(long = "label")]
         labels: Vec<i64>,
         /// Filter by pull request author.
-        #[arg(long)]
+        #[arg(short = 'A', long)]
         author: Option<String>,
         /// Filter by base branch.
         #[arg(long)]
@@ -1568,7 +1584,7 @@ enum PullRequestSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Show one pull request.
@@ -1576,6 +1592,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1593,15 +1610,16 @@ enum PullRequestSubcommand {
     /// Create a pull request.
     Create {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Pull request title. Defaults to the current branch name.
-        #[arg(long)]
+        #[arg(short = 't', long)]
         title: Option<String>,
         /// Pull request body.
-        #[arg(long)]
+        #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the pull request body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// Base branch. Defaults to the repository default branch.
         #[arg(long)]
@@ -1610,10 +1628,10 @@ enum PullRequestSubcommand {
         #[arg(long)]
         head: Option<String>,
         /// Assignees, repeated for each user.
-        #[arg(long = "assignee")]
+        #[arg(short = 'a', long = "assignee")]
         assignees: Vec<String>,
         /// Labels, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Milestone ID.
         #[arg(long)]
@@ -1636,6 +1654,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1649,11 +1668,12 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Comment body.
         body: Option<String>,
         /// Read the comment body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1670,6 +1690,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1686,6 +1707,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1702,6 +1724,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Merge method.
         #[arg(long, value_enum, default_value = "merge")]
@@ -1710,7 +1733,7 @@ enum PullRequestSubcommand {
         #[arg(long)]
         message: Option<String>,
         /// Merge commit title.
-        #[arg(long)]
+        #[arg(short = 't', long)]
         title: Option<String>,
         /// Explicit merge commit ID for manual merges.
         #[arg(long)]
@@ -1739,6 +1762,7 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -1755,15 +1779,16 @@ enum PullRequestSubcommand {
         /// Issue or pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Review action.
         #[arg(long, value_enum)]
         action: PullReviewAction,
         /// Review body.
-        #[arg(long)]
+        #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the review body from a file, or `-` for stdin.
-        #[arg(long)]
+        #[arg(short = 'F', long)]
         body_file: Option<String>,
         /// Commit ID to review.
         #[arg(long)]
@@ -2349,6 +2374,7 @@ enum ReleaseSubcommand {
     /// List releases.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -2363,7 +2389,7 @@ enum ReleaseSubcommand {
         #[arg(long)]
         prerelease: bool,
         /// Search text.
-        #[arg(long)]
+        #[arg(short = 'S', long)]
         search: Option<String>,
         /// Open the release list in a browser.
         #[arg(long)]
@@ -2373,7 +2399,7 @@ enum ReleaseSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Show a release.
@@ -2381,7 +2407,7 @@ enum ReleaseSubcommand {
         /// Release tag, or `latest` for the most recent release.
         release: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -2401,7 +2427,7 @@ enum ReleaseSubcommand {
         /// Release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Release title.
         #[arg(long)]
@@ -2439,7 +2465,7 @@ enum ReleaseSubcommand {
         /// Existing release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// New release tag.
         #[arg(long)]
@@ -2477,7 +2503,7 @@ enum ReleaseSubcommand {
         /// Release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Skip the confirmation prompt.
         #[arg(long)]
@@ -2496,7 +2522,7 @@ enum ReleaseSubcommand {
         /// Files to upload.
         files: Vec<String>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Asset name. Only allowed when uploading one file.
         #[arg(long)]
@@ -2519,13 +2545,13 @@ enum ReleaseSubcommand {
         /// Release tag, or `latest` for the most recent release.
         release: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Asset name to download. Downloads all assets when omitted.
         #[arg(long)]
         asset: Option<String>,
         /// Output file or directory.
-        #[arg(long)]
+        #[arg(short = 'o', long)]
         output: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -2994,6 +3020,7 @@ enum LabelSubcommand {
     /// List repository labels.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3009,7 +3036,7 @@ enum LabelSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "50")]
+        #[arg(short = 'L', long, default_value = "50")]
         limit: u32,
     },
     /// Show a label.
@@ -3017,7 +3044,7 @@ enum LabelSubcommand {
         /// Label name or ID.
         label: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3046,7 +3073,7 @@ enum LabelSubcommand {
         #[arg(long)]
         archived: bool,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3078,7 +3105,7 @@ enum LabelSubcommand {
         #[arg(long)]
         archived: Option<bool>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3098,7 +3125,7 @@ enum LabelSubcommand {
         #[arg(long)]
         yes: bool,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3353,6 +3380,7 @@ enum WorkflowSubcommand {
     /// List workflow files.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Git reference.
         #[arg(long)]
@@ -3378,7 +3406,7 @@ enum WorkflowSubcommand {
         #[arg(long)]
         reference: Option<String>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3401,7 +3429,7 @@ enum WorkflowSubcommand {
         #[arg(long = "input")]
         inputs: Vec<String>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3423,6 +3451,7 @@ enum RunSubcommand {
     /// List workflow runs.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3441,7 +3470,7 @@ enum RunSubcommand {
         run_number: Option<i64>,
         /// Commit SHA.
         #[arg(long)]
-        head_sha: Option<String>,
+        commit: Option<String>,
         /// Git reference.
         #[arg(long)]
         reference: Option<String>,
@@ -3459,7 +3488,7 @@ enum RunSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "50")]
+        #[arg(short = 'L', long, default_value = "50")]
         limit: u32,
     },
     /// Show a workflow run and its jobs.
@@ -3467,7 +3496,7 @@ enum RunSubcommand {
         /// Workflow run ID.
         run_id: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3505,10 +3534,10 @@ enum RunSubcommand {
         #[arg(long)]
         ndjson: bool,
         /// Output file or directory.
-        #[arg(long)]
+        #[arg(short = 'o', long)]
         output: Option<String>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3522,7 +3551,7 @@ enum RunSubcommand {
         /// Workflow run ID.
         run_id: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3545,10 +3574,10 @@ enum RunSubcommand {
         #[arg(long)]
         artifact: Option<String>,
         /// Output directory.
-        #[arg(long)]
+        #[arg(short = 'o', long)]
         output: Option<String>,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3562,7 +3591,7 @@ enum RunSubcommand {
         /// Workflow run ID.
         run_id: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -3576,7 +3605,7 @@ enum RunSubcommand {
         /// Workflow run ID.
         run_id: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -4160,7 +4189,7 @@ enum OrgSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Show an organization.
@@ -4224,7 +4253,7 @@ enum OrgSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
 }
@@ -4270,7 +4299,7 @@ enum UserSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
 }
@@ -4796,7 +4825,7 @@ enum NotificationSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Show a notification.
@@ -4880,7 +4909,7 @@ enum SearchSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Search issues.
@@ -4892,13 +4921,13 @@ enum SearchSubcommand {
         #[arg(long)]
         query: Option<String>,
         /// Issue state.
-        #[arg(long, default_value = "open")]
+        #[arg(short = 's', long, default_value = "open")]
         state: String,
         /// Labels, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Milestones, repeated for each milestone.
-        #[arg(long = "milestone")]
+        #[arg(short = 'm', long = "milestone")]
         milestones: Vec<String>,
         /// Only include issues assigned to the authenticated user.
         #[arg(long)]
@@ -4917,10 +4946,11 @@ enum SearchSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
     /// Search pull requests.
+    #[command(name = "prs")]
     PullRequests {
         /// Repository owner.
         #[arg(long)]
@@ -4929,13 +4959,13 @@ enum SearchSubcommand {
         #[arg(long)]
         query: Option<String>,
         /// Pull request state.
-        #[arg(long, default_value = "open")]
+        #[arg(short = 's', long, default_value = "open")]
         state: String,
         /// Labels, repeated for each label.
-        #[arg(long = "label")]
+        #[arg(short = 'l', long = "label")]
         labels: Vec<String>,
         /// Milestones, repeated for each milestone.
-        #[arg(long = "milestone")]
+        #[arg(short = 'm', long = "milestone")]
         milestones: Vec<String>,
         /// Only include PRs assigned to the authenticated user.
         #[arg(long)]
@@ -4954,7 +4984,7 @@ enum SearchSubcommand {
         json: bool,
         #[arg(long, default_value = "1")]
         page: u32,
-        #[arg(long, default_value = "30")]
+        #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
 }
@@ -5379,6 +5409,7 @@ struct ConfigCommand {
 #[derive(Subcommand)]
 enum AliasSubcommand {
     /// Add or replace an alias.
+    #[command(name = "set")]
     Add {
         /// Alias name.
         alias: String,
@@ -5388,6 +5419,7 @@ enum AliasSubcommand {
     /// List aliases.
     List,
     /// Remove an alias.
+    #[command(name = "delete")]
     Remove {
         /// Alias name.
         alias: String,
@@ -5405,6 +5437,7 @@ enum BrowseSubcommand {
     /// Open a repository.
     Repository {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -5418,7 +5451,7 @@ enum BrowseSubcommand {
         /// Issue number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -5432,7 +5465,7 @@ enum BrowseSubcommand {
         /// Pull request number.
         number: i64,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -5446,7 +5479,7 @@ enum BrowseSubcommand {
         /// Release tag.
         tag: String,
         /// Repository as `owner/name`. Defaults to the current checkout.
-        #[arg(last = true)]
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -5458,6 +5491,7 @@ enum BrowseSubcommand {
     /// Open Actions.
     Actions {
         /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
         repository: Option<String>,
         /// Select a named Git remote.
         #[arg(long)]
@@ -6178,7 +6212,7 @@ fn main() -> anyhow::Result<()> {
                 statuses,
                 events,
                 run_number,
-                head_sha,
+                commit,
                 reference,
                 workflow,
                 since,
@@ -6191,7 +6225,7 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 host,
                 run_filters(
-                    statuses, events, run_number, head_sha, reference, workflow, since, before,
+                    statuses, events, run_number, commit, reference, workflow, since, before,
                 ),
                 json,
                 page,
