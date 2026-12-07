@@ -1058,10 +1058,32 @@ impl CreateRepoOption {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EditRepoOption {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_issues: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_projects: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_releases: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_wiki: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_actions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1155,6 +1177,60 @@ impl ForgejoClient {
             &format!("/repos/{owner}/{repo}"),
             Some(payload),
         )
+    }
+
+    pub fn mirror_sync_repository(&self, owner: &str, repo: &str) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/mirror-sync"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn sync_fork_repository(&self, owner: &str, repo: &str) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/sync_fork"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn read_file(
+        &self,
+        owner: &str,
+        repo: &str,
+        path: &str,
+        reference: Option<&str>,
+    ) -> Result<Content, ApiError> {
+        let reference = reference.filter(|value| !value.trim().is_empty());
+        let query = reference
+            .map(|value| {
+                format!(
+                    "?ref={}",
+                    url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+                )
+            })
+            .unwrap_or_default();
+        self.get_json(&format!("/repos/{owner}/{repo}/contents/{path}{query}"))
+    }
+
+    pub fn read_directory(
+        &self,
+        owner: &str,
+        repo: &str,
+        path: &str,
+        reference: Option<&str>,
+    ) -> Result<Vec<Content>, ApiError> {
+        let reference = reference.filter(|value| !value.trim().is_empty());
+        let query = reference
+            .map(|value| {
+                format!(
+                    "?ref={}",
+                    url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+                )
+            })
+            .unwrap_or_default();
+        self.get_json(&format!("/repos/{owner}/{repo}/contents/{path}{query}"))
     }
 
     pub fn delete_repository(&self, owner: &str, repo: &str) -> Result<(), ApiError> {
@@ -3886,6 +3962,7 @@ mod tests {
         let client = ForgejoClient::with_transport(auth(), transport.clone());
         let payload = EditRepoOption {
             archived: Some(true),
+            ..Default::default()
         };
 
         let repo = client.edit_repository("owner", "repo", &payload).unwrap();
