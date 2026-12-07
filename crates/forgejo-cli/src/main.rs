@@ -528,6 +528,16 @@ enum RepoSubcommand {
         #[arg(long)]
         host: Option<String>,
     },
+    /// List and view gitignore templates.
+    Gitignore {
+        #[command(subcommand)]
+        command: RepoTemplateCommand,
+    },
+    /// List and view licenses.
+    License {
+        #[command(subcommand)]
+        command: RepoTemplateCommand,
+    },
     /// List repository directory contents.
     ReadDir {
         /// Repository path. Defaults to the repository root.
@@ -1148,6 +1158,55 @@ fn repo_read_dir(
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    Ok(())
+}
+
+#[derive(Subcommand)]
+enum RepoTemplateCommand {
+    List,
+    View {
+        /// Template name.
+        name: String,
+    },
+}
+
+fn repo_gitignore(command: RepoTemplateCommand) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+
+    match command {
+        RepoTemplateCommand::List => {
+            let templates = client.list_gitignore_templates()?;
+            println!("{}", templates.join("\n"));
+        }
+        RepoTemplateCommand::View { name } => {
+            let template = client.get_gitignore_template(&name)?;
+            println!("Name: {}", template.name);
+            println!("{}", template.source);
+        }
+    }
+
+    Ok(())
+}
+
+fn repo_license(command: RepoTemplateCommand) -> anyhow::Result<()> {
+    let client = create_client_without_context(None, None)?;
+
+    match command {
+        RepoTemplateCommand::List => {
+            let licenses = client.list_license_templates()?;
+            for license in licenses {
+                println!("{}\t{}", license.key, license.name);
+            }
+        }
+        RepoTemplateCommand::View { name } => {
+            let license = client.get_license_template(&name)?;
+            println!("Name: {}", license.name);
+            println!("Key: {}", license.key);
+            println!("URL: {}", license.url.as_deref().unwrap_or("-"));
+            println!("{}", license.body);
+        }
     }
 
     Ok(())
@@ -8148,6 +8207,8 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 host,
             } => repo_read_file(path, reference, output, json, repository, remote, host),
+            RepoSubcommand::Gitignore { command } => repo_gitignore(command),
+            RepoSubcommand::License { command } => repo_license(command),
             RepoSubcommand::ReadDir {
                 path,
                 reference,
