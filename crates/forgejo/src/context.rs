@@ -433,6 +433,18 @@ mod tests {
     }
 
     #[test]
+    fn does_not_call_git_when_remote_is_not_selected() {
+        let options = ContextOptions {
+            host: Some("https://codeberg.org"),
+            ..Default::default()
+        };
+
+        let error =
+            resolve_repo_context(&options, &PanicRemoteProvider, Path::new(".")).unwrap_err();
+        assert!(matches!(error, ContextError::MissingContext));
+    }
+
+    #[test]
     fn uses_origin_from_git_remotes() {
         let provider = MockRemoteProvider {
             remotes: HashMap::from([
