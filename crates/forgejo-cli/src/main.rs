@@ -3060,7 +3060,11 @@ fn pr_create(
     };
 
     let repository_info = client.get_repository(&owner, &repo)?;
-    let head = head.unwrap_or_else(|| current_git_branch().expect("current branch"));
+    let head = match head {
+        Some(head) => head,
+        None => current_git_branch()
+            .context("use --head BRANCH or run inside a Forgejo Git checkout")?,
+    };
     let title = title.unwrap_or_else(|| head.clone());
     let base = base.or(repository_info.default_branch).context(
         "no base branch was provided and the repository did not report a default branch",
@@ -5014,13 +5018,13 @@ fn workflow_run(
         }
     };
 
+    let repository_info = client.get_repository(&owner, &repo)?;
     let reference = match reference {
         Some(reference) => reference,
-        None => current_git_branch().unwrap_or_default(),
+        None => repository_info.default_branch.context(
+            "no --reference was provided and the repository did not report a default branch",
+        )?,
     };
-    if reference.is_empty() {
-        bail!("a Git reference is required; use --reference");
-    }
 
     let path = if workflow.contains('/') {
         workflow
