@@ -743,8 +743,7 @@ fn repo_list(
     page: u32,
     limit: u32,
 ) -> anyhow::Result<()> {
-    let (client, context) = resolve_client(None, host.as_deref(), remote.as_deref())?;
-    let owner = owner.or_else(|| context.as_ref().map(|context| context.owner.clone()));
+    let client = create_client_without_context(host.as_deref(), remote.as_deref())?;
 
     let owner = match owner {
         Some(owner) => owner,
