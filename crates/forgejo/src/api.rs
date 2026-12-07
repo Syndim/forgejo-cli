@@ -1494,7 +1494,13 @@ impl ForgejoClient {
                 "{}/api/v1/repos/{owner}/{repo}/pulls/{index}.{diff_type}{query}",
                 self.base_url.trim_end_matches('/')
             ),
-            headers: vec![("Accept".to_string(), "text/plain".to_string())],
+            headers: vec![
+                (
+                    "Authorization".to_string(),
+                    format!("token {}", self.token.as_str()),
+                ),
+                ("Accept".to_string(), "text/plain".to_string()),
+            ],
             body: None,
         })?;
 
@@ -1714,7 +1720,13 @@ impl ForgejoClient {
         let response = self.transport.send(ApiRequest {
             method: Method::Get,
             url: attachment.browser_download_url.clone(),
-            headers: vec![("Accept".to_string(), "application/octet-stream".to_string())],
+            headers: vec![
+                (
+                    "Authorization".to_string(),
+                    format!("token {}", self.token.as_str()),
+                ),
+                ("Accept".to_string(), "application/octet-stream".to_string()),
+            ],
             body: None,
         })?;
 
@@ -1840,6 +1852,14 @@ impl JobLogOptions {
 
         query.finish()
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRunList {
+    #[serde(default)]
+    pub total_count: i64,
+    #[serde(default)]
+    pub workflow_runs: Vec<ActionRun>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1991,7 +2011,8 @@ pub struct DeployKey {
 pub struct Content {
     pub name: String,
     pub path: String,
-    pub kind: String,
+    #[serde(default)]
+    pub kind: Option<String>,
     #[serde(rename = "type")]
     pub entry_type: String,
     #[serde(default)]
@@ -2126,12 +2147,10 @@ impl ForgejoClient {
         per_page: u32,
     ) -> Result<Vec<ActionRun>, ApiError> {
         let query = filters.to_query();
-        let path = if query.is_empty() {
-            format!("/repos/{owner}/{repo}/actions/runs")
-        } else {
-            format!("/repos/{owner}/{repo}/actions/runs?{query}")
-        };
-        self.get_page(&path, page, per_page)
+        let response: ActionRunList = self.get_json(&format!(
+            "/repos/{owner}/{repo}/actions/runs?{query}&page={page}&limit={per_page}"
+        ))?;
+        Ok(response.workflow_runs)
     }
 
     pub fn get_run(&self, owner: &str, repo: &str, run_id: i64) -> Result<ActionRun, ApiError> {
@@ -2263,7 +2282,13 @@ impl ForgejoClient {
                 "{}/api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/logs",
                 self.base_url.trim_end_matches('/')
             ),
-            headers: vec![("Accept".to_string(), "application/zip".to_string())],
+            headers: vec![
+                (
+                    "Authorization".to_string(),
+                    format!("token {}", self.token.as_str()),
+                ),
+                ("Accept".to_string(), "application/zip".to_string()),
+            ],
             body: None,
         })?;
 
@@ -2295,7 +2320,13 @@ impl ForgejoClient {
         let response = self.transport.send(ApiRequest {
             method: Method::Get,
             url: format!("{}/api/v1{path}", self.base_url.trim_end_matches('/')),
-            headers: vec![("Accept".to_string(), accept.to_string())],
+            headers: vec![
+                (
+                    "Authorization".to_string(),
+                    format!("token {}", self.token.as_str()),
+                ),
+                ("Accept".to_string(), accept.to_string()),
+            ],
             body: None,
         })?;
 
@@ -2325,7 +2356,13 @@ impl ForgejoClient {
         let response = self.transport.send(ApiRequest {
             method: Method::Get,
             url: artifact.archive_download_url.clone(),
-            headers: vec![("Accept".to_string(), "application/zip".to_string())],
+            headers: vec![
+                (
+                    "Authorization".to_string(),
+                    format!("token {}", self.token.as_str()),
+                ),
+                ("Accept".to_string(), "application/zip".to_string()),
+            ],
             body: None,
         })?;
 
@@ -2641,6 +2678,26 @@ impl ForgejoClient {
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, ApiError> {
         self.request(method, path, body)
+    }
+
+    pub fn api_request_with_headers_raw(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<ApiResponse, ApiError> {
+        let body = body
+            .map(serde_json::to_string)
+            .transpose()?
+            .filter(|body| !body.trim().is_empty());
+        let response = self.send_request_with_headers(method, path, headers, body)?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        Ok(response)
     }
 
     pub fn api_request_with_headers(
@@ -3400,7 +3457,10 @@ mod tests {
             response(200, &format!("[{CONTENT_JSON}]")),
             response(200, CONTENT_JSON),
             response(201, RUN_JSON),
-            response(200, &format!("[{RUN_JSON}]")),
+            response(
+                200,
+                &format!(r#"{{"total_count":1,"workflow_runs":[{RUN_JSON}]}}"#),
+            ),
             response(200, RUN_JSON),
             response(200, &format!("[{RUN_JOB_JSON}]")),
         ]));
