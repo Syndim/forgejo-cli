@@ -80,6 +80,9 @@ enum Command {
     Browse(BrowseCommand),
     /// Show assigned issues, pull requests, and notifications.
     Status {
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Print status as JSON.
         #[arg(long)]
         json: bool,
@@ -1169,10 +1172,17 @@ fn repo_read_dir(
 
 #[derive(Subcommand)]
 enum RepoTemplateCommand {
-    List,
+    List {
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
     View {
         /// Template name.
         name: String,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
     },
 }
 
@@ -1339,14 +1349,18 @@ fn deploy_key_delete(
 }
 
 fn repo_gitignore(command: RepoTemplateCommand) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+    let host = match &command {
+        RepoTemplateCommand::List { host } => host.clone(),
+        RepoTemplateCommand::View { host, .. } => host.clone(),
+    };
+    let client = create_client_without_context(host.as_deref(), None)?;
 
     match command {
-        RepoTemplateCommand::List => {
+        RepoTemplateCommand::List { .. } => {
             let templates = client.list_gitignore_templates()?;
             println!("{}", templates.join("\n"));
         }
-        RepoTemplateCommand::View { name } => {
+        RepoTemplateCommand::View { name, .. } => {
             let template = client.get_gitignore_template(&name)?;
             println!("Name: {}", template.name);
             println!("{}", template.source);
@@ -1357,16 +1371,20 @@ fn repo_gitignore(command: RepoTemplateCommand) -> anyhow::Result<()> {
 }
 
 fn repo_license(command: RepoTemplateCommand) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+    let host = match &command {
+        RepoTemplateCommand::List { host } => host.clone(),
+        RepoTemplateCommand::View { host, .. } => host.clone(),
+    };
+    let client = create_client_without_context(host.as_deref(), None)?;
 
     match command {
-        RepoTemplateCommand::List => {
+        RepoTemplateCommand::List { .. } => {
             let licenses = client.list_license_templates()?;
             for license in licenses {
                 println!("{}\t{}", license.key, license.name);
             }
         }
-        RepoTemplateCommand::View { name } => {
+        RepoTemplateCommand::View { name, .. } => {
             let license = client.get_license_template(&name)?;
             println!("Name: {}", license.name);
             println!("Key: {}", license.key);
@@ -5217,7 +5235,9 @@ fn run_logs(
                 bail!("job log filters require --job");
             }
 
-            let logs = client.get_run_logs(&owner, &repo, run_id)?;
+            let logs = client
+                .get_run_logs(&owner, &repo, run_id)
+                .context("failed to download run logs")?;
             let destination = output
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(format!("run-{run_id}-logs.zip")));
@@ -6050,6 +6070,9 @@ enum NotificationSubcommand {
         /// Include read notifications.
         #[arg(long)]
         all: bool,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Filter by notification status, repeated for each status.
         #[arg(long = "status")]
         statuses: Vec<String>,
@@ -6074,6 +6097,9 @@ enum NotificationSubcommand {
     View {
         /// Notification thread ID.
         id: i64,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Print notification data as JSON.
         #[arg(long)]
         json: bool,
@@ -6085,6 +6111,9 @@ enum NotificationSubcommand {
         /// New status.
         #[arg(long, default_value = "read")]
         status: String,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Print notification data as JSON.
         #[arg(long)]
         json: bool,
@@ -6103,6 +6132,9 @@ enum NotificationSubcommand {
         /// New status.
         #[arg(long = "to-status", default_value = "read")]
         status: String,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Print notification data as JSON.
         #[arg(long)]
         json: bool,
@@ -6119,6 +6151,9 @@ struct NotificationCommand {
 enum SearchSubcommand {
     /// Search repositories.
     Repos {
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Search text.
         #[arg(long)]
         query: Option<String>,
@@ -6159,6 +6194,9 @@ enum SearchSubcommand {
         /// Repository owner.
         #[arg(long)]
         owner: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Search text.
         #[arg(long)]
         query: Option<String>,
@@ -6197,6 +6235,9 @@ enum SearchSubcommand {
         /// Repository owner.
         #[arg(long)]
         owner: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
         /// Search text.
         #[arg(long)]
         query: Option<String>,
@@ -6239,6 +6280,9 @@ struct SearchCommand {
 
 #[derive(Args)]
 struct ApiCommand {
+    /// Forgejo base URL.
+    #[arg(long)]
+    host: Option<String>,
     /// API path after `/api/v1`, for example `/user`.
     path: String,
     /// HTTP method.
@@ -6331,6 +6375,7 @@ fn parse_key_values(values: &[String], what: &str) -> anyhow::Result<Vec<(String
 }
 
 fn api_call(
+    host: Option<String>,
     path: String,
     method: ApiMethod,
     headers: Vec<String>,
@@ -6347,7 +6392,7 @@ fn api_call(
     let body = input
         .map(|value| serde_json::from_str::<serde_json::Value>(&value))
         .transpose()?;
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let query = queries
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
@@ -6366,11 +6411,19 @@ fn api_call(
         ApiMethod::Delete => Method::Delete,
     };
 
-    let response = client.api_request_with_headers(method, &path, &headers, body.as_ref())?;
+    let response = client.api_request_with_headers_raw(method, &path, &headers, body.as_ref())?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&response)?);
+        let body = if response.body.trim().is_empty() {
+            "null"
+        } else {
+            &response.body
+        };
+        let value: serde_json::Value = serde_json::from_str(body)?;
+        println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        println!("{response}");
+        std::io::stdout()
+            .write_all(&response.bytes)
+            .context("failed to write API response")?;
     }
 
     Ok(())
@@ -6383,6 +6436,7 @@ fn notification_list(
     subjects: Vec<String>,
     since: Option<String>,
     before: Option<String>,
+    host: Option<String>,
     json: bool,
     page: u32,
     limit: u32,
@@ -6393,7 +6447,7 @@ fn notification_list(
         since,
         before,
     };
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let notifications = client.list_notifications(&filters, all, page, limit)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&notifications)?);
@@ -6404,8 +6458,8 @@ fn notification_list(
     Ok(())
 }
 
-fn notification_view(id: i64, json: bool) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+fn notification_view(id: i64, host: Option<String>, json: bool) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), None)?;
     let notification = client.get_notification(id)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&notification)?);
@@ -6416,8 +6470,13 @@ fn notification_view(id: i64, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn notification_mark(id: i64, status: String, json: bool) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+fn notification_mark(
+    id: i64,
+    status: String,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), None)?;
     let notification = client.mark_notification(id, &status)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&notification)?);
@@ -6433,9 +6492,10 @@ fn notification_mark_all(
     all: bool,
     statuses: Vec<String>,
     status: String,
+    host: Option<String>,
     json: bool,
 ) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let notifications =
         client.mark_notifications(last_read_at.as_deref(), all, &statuses, &status)?;
     if json {
@@ -6449,6 +6509,7 @@ fn notification_mark_all(
 
 #[allow(clippy::too_many_arguments)]
 fn search_repos(
+    host: Option<String>,
     query: Option<String>,
     topic: Option<bool>,
     include_description: Option<bool>,
@@ -6473,7 +6534,7 @@ fn search_repos(
         sort,
         order,
     };
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let repositories = client.search_repositories(&filters, page, limit)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&repositories)?);
@@ -6487,6 +6548,7 @@ fn search_repos(
 #[allow(clippy::too_many_arguments)]
 fn search_issues(
     owner: Option<String>,
+    host: Option<String>,
     query: Option<String>,
     state: String,
     labels: Vec<String>,
@@ -6515,7 +6577,7 @@ fn search_issues(
         owner,
         sort,
     };
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let issues = client.search_issues(&filters, page, limit)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&issues)?);
@@ -6529,6 +6591,7 @@ fn search_issues(
 #[allow(clippy::too_many_arguments)]
 fn search_pull_requests(
     owner: Option<String>,
+    host: Option<String>,
     query: Option<String>,
     state: String,
     labels: Vec<String>,
@@ -6557,7 +6620,7 @@ fn search_pull_requests(
         owner,
         sort,
     };
-    let client = create_client_without_context(None, None)?;
+    let client = create_client_without_context(host.as_deref(), None)?;
     let prs = client.search_issues(&filters, page, limit)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&prs)?);
@@ -6568,8 +6631,8 @@ fn search_pull_requests(
     Ok(())
 }
 
-fn status_summary(json: bool, page: u32, limit: u32) -> anyhow::Result<()> {
-    let client = create_client_without_context(None, None)?;
+fn status_summary(host: Option<String>, json: bool, page: u32, limit: u32) -> anyhow::Result<()> {
+    let client = create_client_without_context(host.as_deref(), None)?;
     let assigned_issues = client.search_issues(
         &SearchIssueFilters {
             state: Some("open".to_string()),
@@ -8055,6 +8118,7 @@ fn main() -> anyhow::Result<()> {
             } => gpg_key_delete(key_id, yes, remote, host),
         },
         Command::Api(api) => api_call(
+            api.host,
             api.path,
             api.method,
             api.headers,
@@ -8069,24 +8133,32 @@ fn main() -> anyhow::Result<()> {
                 subjects,
                 since,
                 before,
+                host,
                 json,
                 page,
                 limit,
-            } => notification_list(all, statuses, subjects, since, before, json, page, limit),
-            NotificationSubcommand::View { id, json } => notification_view(id, json),
-            NotificationSubcommand::Mark { id, status, json } => {
-                notification_mark(id, status, json)
-            }
+            } => notification_list(
+                all, statuses, subjects, since, before, host, json, page, limit,
+            ),
+            NotificationSubcommand::View { id, host, json } => notification_view(id, host, json),
+            NotificationSubcommand::Mark {
+                id,
+                status,
+                host,
+                json,
+            } => notification_mark(id, status, host, json),
             NotificationSubcommand::MarkAll {
                 last_read_at,
                 all,
                 statuses,
                 status,
+                host,
                 json,
-            } => notification_mark_all(last_read_at, all, statuses, status, json),
+            } => notification_mark_all(last_read_at, all, statuses, status, host, json),
         },
         Command::Search(search) => match search.command {
             SearchSubcommand::Repos {
+                host,
                 query,
                 topic,
                 include_description,
@@ -8100,6 +8172,7 @@ fn main() -> anyhow::Result<()> {
                 page,
                 limit,
             } => search_repos(
+                host,
                 query,
                 topic,
                 include_description,
@@ -8115,6 +8188,7 @@ fn main() -> anyhow::Result<()> {
             ),
             SearchSubcommand::Issues {
                 owner,
+                host,
                 query,
                 state,
                 labels,
@@ -8127,11 +8201,12 @@ fn main() -> anyhow::Result<()> {
                 page,
                 limit,
             } => search_issues(
-                owner, query, state, labels, milestones, assigned, created, mentioned, sort, json,
-                page, limit,
+                owner, host, query, state, labels, milestones, assigned, created, mentioned, sort,
+                json, page, limit,
             ),
             SearchSubcommand::PullRequests {
                 owner,
+                host,
                 query,
                 state,
                 labels,
@@ -8145,6 +8220,7 @@ fn main() -> anyhow::Result<()> {
                 limit,
             } => search_pull_requests(
                 owner,
+                host,
                 query,
                 state,
                 labels,
@@ -8158,7 +8234,12 @@ fn main() -> anyhow::Result<()> {
                 limit,
             ),
         },
-        Command::Status { json, page, limit } => status_summary(json, page, limit),
+        Command::Status {
+            host,
+            json,
+            page,
+            limit,
+        } => status_summary(host, json, page, limit),
         Command::Config(config) => match config.command {
             ConfigSubcommand::Get { key } => config_get(key),
             ConfigSubcommand::Set { key, value } => config_set(key, value),
@@ -8862,7 +8943,7 @@ mod tests {
         let file = Content {
             name: "build.yml".to_string(),
             path: ".forgejo/workflows/build.yml".to_string(),
-            kind: "file".to_string(),
+            kind: Some("file".to_string()),
             entry_type: "file".to_string(),
             content: Some("name: Build".to_string()),
             encoding: None,
