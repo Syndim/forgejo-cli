@@ -411,6 +411,143 @@ enum RepoSubcommand {
         #[arg(long)]
         yes: bool,
     },
+    /// Edit repository settings.
+    Edit {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Repository description.
+        #[arg(short = 'd', long)]
+        description: Option<String>,
+        /// Repository home page URL.
+        #[arg(short = 'h', long = "homepage")]
+        homepage: Option<String>,
+        /// Default branch.
+        #[arg(long)]
+        default_branch: Option<String>,
+        /// Repository visibility.
+        #[arg(long, value_enum)]
+        visibility: Option<RepoVisibility>,
+        /// Enable or disable issues.
+        #[arg(long)]
+        enable_issues: Option<bool>,
+        /// Enable or disable projects.
+        #[arg(long)]
+        enable_projects: Option<bool>,
+        /// Enable or disable releases.
+        #[arg(long)]
+        enable_releases: Option<bool>,
+        /// Enable or disable wiki.
+        #[arg(long)]
+        enable_wiki: Option<bool>,
+        /// Enable or disable Actions.
+        #[arg(long)]
+        enable_actions: Option<bool>,
+        /// Make the repository a template.
+        #[arg(long)]
+        template: Option<bool>,
+        /// Print repository data as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Rename a repository.
+    Rename {
+        /// New repository name.
+        new_name: String,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Skip the confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+        /// Print repository data as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync a mirror or fork.
+    Sync {
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Force a fork sync instead of auto-detecting.
+        #[arg(long)]
+        fork: bool,
+        /// Force a mirror sync instead of auto-detecting.
+        #[arg(long)]
+        mirror: bool,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Set, view, or unset the default repository.
+    SetDefault {
+        /// Repository as `owner/name`.
+        repository: Option<String>,
+        /// View the current default repository.
+        #[arg(short = 'v', long)]
+        view: bool,
+        /// Unset the current default repository.
+        #[arg(short = 'u', long)]
+        unset: bool,
+    },
+    /// Read a file from a repository.
+    ReadFile {
+        /// Repository file path.
+        path: String,
+        /// Branch, tag, or commit.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Output file.
+        #[arg(short = 'o', long)]
+        output: Option<String>,
+        /// Print content metadata as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// List repository directory contents.
+    ReadDir {
+        /// Repository path. Defaults to the repository root.
+        path: Option<String>,
+        /// Branch, tag, or commit.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Print directory metadata as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -432,8 +569,11 @@ fn resolve_context(
 ) -> anyhow::Result<RepositoryContext> {
     let store = AuthStore::load_default()?;
     let env_host = environment_value("FORGEJO_HOST");
+    let default_repo = forgejo::config::Config::load_default()
+        .ok()
+        .and_then(|config| config.get_setting("default_repo").map(str::to_string));
     let options = ContextOptions {
-        repo: repository,
+        repo: repository.or(default_repo.as_deref()),
         host,
         remote,
         env_host: env_host.as_deref(),
@@ -454,8 +594,11 @@ fn resolve_client(
 ) -> anyhow::Result<(ForgejoClient, Option<RepositoryContext>)> {
     let store = AuthStore::load_default()?;
     let env_host = environment_value("FORGEJO_HOST");
+    let default_repo = forgejo::config::Config::load_default()
+        .ok()
+        .and_then(|config| config.get_setting("default_repo").map(str::to_string));
     let options = ContextOptions {
-        repo: repository,
+        repo: repository.or(default_repo.as_deref()),
         host,
         remote,
         env_host: env_host.as_deref(),
@@ -759,6 +902,7 @@ fn repo_set_archived(
 
     let payload = EditRepoOption {
         archived: Some(archived),
+        ..Default::default()
     };
     let updated = client.edit_repository(&owner, &repo, &payload)?;
     if json {
@@ -767,6 +911,243 @@ fn repo_set_archived(
         println!("Archived {}", updated.full_name);
     } else {
         println!("Unarchived {}", updated.full_name);
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn repo_edit(
+    repository: Option<String>,
+    description: Option<String>,
+    homepage: Option<String>,
+    default_branch: Option<String>,
+    visibility: Option<RepoVisibility>,
+    enable_issues: Option<bool>,
+    enable_projects: Option<bool>,
+    enable_releases: Option<bool>,
+    enable_wiki: Option<bool>,
+    enable_actions: Option<bool>,
+    template: Option<bool>,
+    json: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let payload = forgejo::api::EditRepoOption {
+        description,
+        website: homepage,
+        default_branch,
+        private: visibility.map(|value| matches!(value, RepoVisibility::Private)),
+        has_issues: enable_issues,
+        has_projects: enable_projects,
+        has_releases: enable_releases,
+        has_wiki: enable_wiki,
+        has_actions: enable_actions,
+        template,
+        ..Default::default()
+    };
+    let updated = client.edit_repository(&owner, &repo, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        println!("Updated {}", updated.full_name);
+    }
+
+    Ok(())
+}
+
+fn repo_rename(
+    new_name: String,
+    repository: Option<String>,
+    yes: bool,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes
+        && !confirm(&format!(
+            "Rename {owner}/{repo} to {new_name}? Type yes to confirm:"
+        ))?
+    {
+        bail!("repository rename was not confirmed");
+    }
+
+    let payload = forgejo::api::EditRepoOption {
+        name: Some(new_name.clone()),
+        ..Default::default()
+    };
+    let updated = client.edit_repository(&owner, &repo, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        println!("Renamed to {}", updated.full_name);
+    }
+
+    Ok(())
+}
+
+fn repo_sync(
+    repository: Option<String>,
+    fork: bool,
+    mirror: bool,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let repository = client.get_repository(&owner, &repo)?;
+    let is_fork = fork || (!mirror && repository.fork.unwrap_or(false));
+    if is_fork {
+        client.sync_fork_repository(&owner, &repo)?;
+    } else {
+        client.mirror_sync_repository(&owner, &repo)?;
+    }
+    println!("Synced {owner}/{repo}");
+    Ok(())
+}
+
+fn repo_set_default(repository: Option<String>, view: bool, unset: bool) -> anyhow::Result<()> {
+    let mut config = forgejo::config::Config::load_default()?;
+
+    if view {
+        match config.get_setting("default_repo") {
+            Some(value) => println!("{value}"),
+            None => println!("No default repository is set."),
+        }
+        return Ok(());
+    }
+
+    if unset {
+        config.settings.remove("default_repo");
+        config.save()?;
+        println!("Unset default repository");
+        return Ok(());
+    }
+
+    let repository = repository.context("provide a repository as `owner/name`")?;
+    forgejo::context::parse_repo_slug(&repository)?;
+    config.set_setting("default_repo", &repository);
+    config.save()?;
+    println!("Set default repository to {repository}");
+    Ok(())
+}
+
+fn repo_read_file(
+    path: String,
+    reference: Option<String>,
+    output: Option<String>,
+    json: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let content = client.read_file(&owner, &repo, &path, reference.as_deref())?;
+    let decoded = match content.content.as_deref() {
+        Some(value) if content.encoding.as_deref() == Some("base64") => {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(value.as_bytes())
+                .context("failed to decode file content")?
+        }
+        _ => content.content.as_deref().unwrap_or("").as_bytes().to_vec(),
+    };
+
+    match output.map(std::path::PathBuf::from) {
+        Some(output) => {
+            if let Some(parent) = output
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent).context("failed to create output directory")?;
+            }
+            std::fs::write(&output, decoded).context("failed to write file")?;
+            println!("Saved to {}", output.display());
+        }
+        None => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&content)?);
+            } else {
+                std::io::stdout()
+                    .write_all(&decoded)
+                    .context("failed to write file to stdout")?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn repo_read_dir(
+    path: Option<String>,
+    reference: Option<String>,
+    json: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let path = path.unwrap_or_default();
+    let contents = client.read_directory(&owner, &repo, &path, reference.as_deref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&contents)?);
+    } else if contents.is_empty() {
+        println!("No entries found.");
+    } else {
+        println!(
+            "{}",
+            contents
+                .iter()
+                .map(|content| format!("{} {}", content.entry_type, content.path))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 
     Ok(())
@@ -7634,6 +8015,74 @@ fn main() -> anyhow::Result<()> {
                 host,
                 json,
             } => repo_set_archived(repository, remote, host, false, json),
+            RepoSubcommand::Edit {
+                repository,
+                description,
+                homepage,
+                default_branch,
+                visibility,
+                enable_issues,
+                enable_projects,
+                enable_releases,
+                enable_wiki,
+                enable_actions,
+                template,
+                json,
+                remote,
+                host,
+            } => repo_edit(
+                repository,
+                description,
+                homepage,
+                default_branch,
+                visibility,
+                enable_issues,
+                enable_projects,
+                enable_releases,
+                enable_wiki,
+                enable_actions,
+                template,
+                json,
+                remote,
+                host,
+            ),
+            RepoSubcommand::Rename {
+                new_name,
+                repository,
+                yes,
+                remote,
+                host,
+                json,
+            } => repo_rename(new_name, repository, yes, remote, host, json),
+            RepoSubcommand::Sync {
+                repository,
+                fork,
+                mirror,
+                remote,
+                host,
+            } => repo_sync(repository, fork, mirror, remote, host),
+            RepoSubcommand::SetDefault {
+                repository,
+                view,
+                unset,
+            } => repo_set_default(repository, view, unset),
+            RepoSubcommand::ReadFile {
+                path,
+                reference,
+                output,
+                json,
+                repository,
+                remote,
+                host,
+            } => repo_read_file(path, reference, output, json, repository, remote, host),
+            RepoSubcommand::ReadDir {
+                path,
+                reference,
+                json,
+                repository,
+                remote,
+                host,
+            } => repo_read_dir(path, reference, json, repository, remote, host),
             RepoSubcommand::Delete {
                 repository,
                 remote,

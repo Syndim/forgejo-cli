@@ -18,3 +18,4 @@ forgejo = { path = "../forgejo" }
 serde_json = "1.0.154"
 url = "2.5.9"
 clap_complete = "4.6.12"
+base64 = "0.23.1"
