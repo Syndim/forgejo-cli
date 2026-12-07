@@ -46,6 +46,10 @@ enum Command {
     Workflow(WorkflowCommand),
     /// Manage Forgejo Actions runs.
     Run(RunCommand),
+    /// Manage Forgejo Actions secrets.
+    Secret(SecretCommand),
+    /// Manage Forgejo Actions variables.
+    Variable(VariableCommand),
     /// Manage Forgejo organizations.
     Org(OrgCommand),
     /// Inspect Forgejo users.
@@ -795,6 +799,17 @@ fn repo_delete(
 
 #[derive(Subcommand)]
 enum IssueSubcommand {
+    /// Show assigned and review-requested issues.
+    Status {
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List issues in a repository.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
@@ -1013,6 +1028,67 @@ enum IssueSubcommand {
         #[arg(long)]
         json: bool,
     },
+    /// Delete an issue.
+    Delete {
+        /// Issue or pull request number.
+        number: i64,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Lock an issue.
+    Lock {
+        /// Issue or pull request number.
+        number: i64,
+        /// Lock reason.
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Unlock an issue.
+    Unlock {
+        /// Issue or pull request number.
+        number: i64,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Pin an issue.
+    Pin {
+        /// Issue or pull request number.
+        number: i64,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Unpin an issue.
+    Unpin {
+        /// Issue or pull request number.
+        number: i64,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
     /// Replace the labels on an issue.
     Label {
         /// Issue or pull request number.
@@ -1199,6 +1275,98 @@ fn render_comment(comment: &Comment) -> String {
         comment.body.clone(),
     ]
     .join("\n")
+}
+
+fn issue_status(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, _) = resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let assigned = client.search_issues(
+        &forgejo::api::SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("issues".to_string()),
+            assigned: true,
+            ..Default::default()
+        },
+        1,
+        30,
+    )?;
+    let mentioned = client.search_issues(
+        &forgejo::api::SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("issues".to_string()),
+            mentioned: true,
+            ..Default::default()
+        },
+        1,
+        30,
+    )?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "assigned": assigned,
+                "mentioned": mentioned,
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("Assigned issues:");
+    println!("{}", render_issue_list(&assigned));
+    println!("Mentioned issues:");
+    println!("{}", render_issue_list(&mentioned));
+    Ok(())
+}
+
+fn pr_status(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, _) = resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let assigned = client.search_issues(
+        &forgejo::api::SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("pulls".to_string()),
+            assigned: true,
+            ..Default::default()
+        },
+        1,
+        30,
+    )?;
+    let review_requested = client.search_issues(
+        &forgejo::api::SearchIssueFilters {
+            state: Some("open".to_string()),
+            issue_type: Some("pulls".to_string()),
+            review_requested: true,
+            ..Default::default()
+        },
+        1,
+        30,
+    )?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "assigned": assigned,
+                "reviewRequested": review_requested,
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("Assigned pull requests:");
+    println!("{}", render_issue_list(&assigned));
+    println!("Review requested:");
+    println!("{}", render_issue_list(&review_requested));
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1503,6 +1671,117 @@ fn issue_assign(
     Ok(())
 }
 
+fn issue_delete(
+    number: i64,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Delete issue #{number}? Type yes to confirm:"))? {
+        bail!("issue deletion was not confirmed");
+    }
+
+    client.delete_issue(&owner, &repo, number)?;
+    println!("Deleted issue #{number}");
+    Ok(())
+}
+
+fn issue_lock(
+    number: i64,
+    reason: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.lock_issue(&owner, &repo, number, reason.as_deref())?;
+    println!("Locked #{number}");
+    Ok(())
+}
+
+fn issue_unlock(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.unlock_issue(&owner, &repo, number)?;
+    println!("Unlocked #{number}");
+    Ok(())
+}
+
+fn issue_pin(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.pin_issue(&owner, &repo, number)?;
+    println!("Pinned #{number}");
+    Ok(())
+}
+
+fn issue_unpin(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.unpin_issue(&owner, &repo, number)?;
+    println!("Unpinned #{number}");
+    Ok(())
+}
+
 fn issue_label(
     repository: Option<String>,
     number: i64,
@@ -1544,6 +1823,17 @@ fn issue_label(
 
 #[derive(Subcommand)]
 enum PullRequestSubcommand {
+    /// Show assigned and review-requested pull requests.
+    Status {
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List pull requests.
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
@@ -1802,6 +2092,65 @@ enum PullRequestSubcommand {
         /// Print review data as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// View a pull request diff.
+    Diff {
+        /// Pull request number.
+        number: i64,
+        /// Output a patch instead of a diff.
+        #[arg(long)]
+        patch: bool,
+        /// Include binary file changes.
+        #[arg(long)]
+        binary: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        /// Output file.
+        #[arg(short = 'o', long)]
+        output: Option<String>,
+    },
+    /// Update a pull request branch.
+    UpdateBranch {
+        /// Pull request number.
+        number: i64,
+        /// Rebase the head branch.
+        #[arg(long)]
+        rebase: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Lock a pull request.
+    Lock {
+        /// Pull request number.
+        number: i64,
+        /// Lock reason.
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Unlock a pull request.
+    Unlock {
+        /// Pull request number.
+        number: i64,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
     },
 }
 
@@ -2322,6 +2671,117 @@ fn pr_ready(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn pr_diff(
+    number: i64,
+    patch: bool,
+    binary: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    output: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let diff = client.get_pull_request_diff(&owner, &repo, number, patch, binary)?;
+    match output.map(std::path::PathBuf::from) {
+        Some(path) => {
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent).context("failed to create output directory")?;
+            }
+            std::fs::write(&path, diff).context("failed to write pull request diff")?;
+            println!(
+                "Saved {} diff to {}",
+                if patch { "patch" } else { "diff" },
+                path.display()
+            );
+        }
+        None => {
+            std::io::stdout()
+                .write_all(&diff)
+                .context("failed to write pull request diff to stdout")?;
+        }
+    }
+
+    Ok(())
+}
+
+fn pr_update_branch(
+    number: i64,
+    rebase: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.update_pull_request_branch(&owner, &repo, number, rebase)?;
+    println!("Updated branch on #{number}");
+    Ok(())
+}
+
+fn pr_lock(
+    number: i64,
+    reason: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.lock_issue(&owner, &repo, number, reason.as_deref())?;
+    println!("Locked #{number}");
+    Ok(())
+}
+
+fn pr_unlock(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.unlock_issue(&owner, &repo, number)?;
+    println!("Unlocked #{number}");
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn pr_review(
     repository: Option<String>,
     number: i64,
@@ -2497,6 +2957,22 @@ enum ReleaseSubcommand {
         /// Print release data as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Delete a release asset.
+    DeleteAsset {
+        /// Release tag.
+        tag: String,
+        /// Asset name or ID.
+        asset: String,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
     },
     /// Delete a release.
     Delete {
@@ -2843,6 +3319,47 @@ fn release_edit(
         println!("{}", render_release(&updated));
     }
 
+    Ok(())
+}
+
+fn release_delete_asset(
+    tag: String,
+    asset: String,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let release = resolve_release(&client, &owner, &repo, &tag)?;
+    let assets = release.assets.unwrap_or_default();
+    let selected = assets
+        .iter()
+        .find(|candidate| {
+            candidate.name.eq_ignore_ascii_case(&asset) || candidate.id.to_string() == asset
+        })
+        .with_context(|| format!("asset {asset} was not found"))?;
+
+    if !yes
+        && !confirm(&format!(
+            "Delete asset {}? Type yes to confirm:",
+            selected.name
+        ))?
+    {
+        bail!("asset deletion was not confirmed");
+    }
+
+    client.delete_release_asset(&owner, &repo, release.id, selected.id)?;
+    println!("Deleted asset {}", selected.name);
     Ok(())
 }
 
@@ -3600,6 +4117,23 @@ enum RunSubcommand {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Delete a workflow run.
+    Delete {
+        /// Workflow run ID.
+        run_id: i64,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        /// Repository as `owner/name`. Defaults to the current checkout.
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        /// Select a named Git remote.
+        #[arg(long)]
+        remote: Option<String>,
+        /// Forgejo base URL.
+        #[arg(long)]
+        host: Option<String>,
+    },
     /// Re-run a workflow run.
     Rerun {
         /// Workflow run ID.
@@ -4147,6 +4681,32 @@ fn run_cancel(
 
     client.cancel_run(&owner, &repo, run_id)?;
     println!("Cancelled run {run_id}");
+    Ok(())
+}
+
+fn run_delete(
+    run_id: i64,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Delete run {run_id}? Type yes to confirm:"))? {
+        bail!("run deletion was not confirmed");
+    }
+
+    client.delete_run(&owner, &repo, run_id)?;
+    println!("Deleted run {run_id}");
     Ok(())
 }
 
@@ -5771,6 +6331,332 @@ fn auth_credential(host: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum SecretSubcommand {
+    /// List repository secrets.
+    List {
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(short = 'L', long, default_value = "30")]
+        limit: u32,
+    },
+    /// Set a repository secret.
+    Set {
+        /// Secret name.
+        name: String,
+        /// Secret value.
+        #[arg(short = 'b', long)]
+        body: Option<String>,
+        /// Read the secret value from a file, or `-` for stdin.
+        #[arg(short = 'F', long)]
+        body_file: Option<String>,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Delete a repository secret.
+    Delete {
+        /// Secret name.
+        name: String,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct SecretCommand {
+    #[command(subcommand)]
+    command: SecretSubcommand,
+}
+
+#[derive(Subcommand)]
+enum VariableSubcommand {
+    /// List repository variables.
+    List {
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(short = 'L', long, default_value = "30")]
+        limit: u32,
+    },
+    /// Show a repository variable.
+    Get {
+        /// Variable name.
+        name: String,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a repository variable.
+    Set {
+        /// Variable name.
+        name: String,
+        /// Variable value.
+        #[arg(short = 'b', long)]
+        body: Option<String>,
+        /// Read the variable value from a file, or `-` for stdin.
+        #[arg(short = 'F', long)]
+        body_file: Option<String>,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Delete a repository variable.
+    Delete {
+        /// Variable name.
+        name: String,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct VariableCommand {
+    #[command(subcommand)]
+    command: VariableSubcommand,
+}
+
+fn secret_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let secrets = client.list_secrets(&owner, &repo, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&secrets)?);
+    } else if secrets.is_empty() {
+        println!("No secrets found.");
+    } else {
+        println!(
+            "{}",
+            secrets
+                .iter()
+                .map(|secret| secret.name.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    Ok(())
+}
+
+fn secret_set(
+    name: String,
+    body: Option<String>,
+    body_file: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let value = read_text(body, body_file, "secret value")?;
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.set_secret(&owner, &repo, &name, value.trim())?;
+    println!("Set secret {name}");
+    Ok(())
+}
+
+fn secret_delete(
+    name: String,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Delete secret {name}? Type yes to confirm:"))? {
+        bail!("secret deletion was not confirmed");
+    }
+
+    client.delete_secret(&owner, &repo, &name)?;
+    println!("Deleted secret {name}");
+    Ok(())
+}
+
+fn variable_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let variables = client.list_variables(&owner, &repo, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&variables)?);
+    } else if variables.is_empty() {
+        println!("No variables found.");
+    } else {
+        println!(
+            "{}",
+            variables
+                .iter()
+                .map(|variable| format!("{}={}", variable.name, variable.data))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    Ok(())
+}
+
+fn variable_get(
+    name: String,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let variable = client.get_variable(&owner, &repo, &name)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&variable)?);
+    } else {
+        println!("{}={}", variable.name, variable.data);
+    }
+
+    Ok(())
+}
+
+fn variable_set(
+    name: String,
+    body: Option<String>,
+    body_file: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let value = read_text(body, body_file, "variable value")?;
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    client.set_variable(&owner, &repo, &name, value.trim())?;
+    println!("Set variable {name}");
+    Ok(())
+}
+
+fn variable_delete(
+    name: String,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Delete variable {name}? Type yes to confirm:"))? {
+        bail!("variable deletion was not confirmed");
+    }
+
+    client.delete_variable(&owner, &repo, &name)?;
+    println!("Deleted variable {name}");
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -5783,6 +6669,12 @@ fn main() -> anyhow::Result<()> {
             AuthSubcommand::Credential { host } => auth_credential(host),
         },
         Command::Issue(issue) => match issue.command {
+            IssueSubcommand::Status {
+                repository,
+                remote,
+                host,
+                json,
+            } => issue_status(repository, remote, host, json),
             IssueSubcommand::List {
                 repository,
                 remote,
@@ -5885,6 +6777,38 @@ fn main() -> anyhow::Result<()> {
                 host,
                 json,
             } => issue_assign(repository, number, assignees, remote, host, json),
+            IssueSubcommand::Delete {
+                number,
+                yes,
+                repository,
+                remote,
+                host,
+            } => issue_delete(number, yes, repository, remote, host),
+            IssueSubcommand::Lock {
+                number,
+                reason,
+                repository,
+                remote,
+                host,
+            } => issue_lock(number, reason, repository, remote, host),
+            IssueSubcommand::Unlock {
+                number,
+                repository,
+                remote,
+                host,
+            } => issue_unlock(number, repository, remote, host),
+            IssueSubcommand::Pin {
+                number,
+                repository,
+                remote,
+                host,
+            } => issue_pin(number, repository, remote, host),
+            IssueSubcommand::Unpin {
+                number,
+                repository,
+                remote,
+                host,
+            } => issue_unpin(number, repository, remote, host),
             IssueSubcommand::Label {
                 repository,
                 number,
@@ -5896,6 +6820,12 @@ fn main() -> anyhow::Result<()> {
             } => issue_label(repository, number, labels, clear, remote, host, json),
         },
         Command::PullRequest(pull_request) => match pull_request.command {
+            PullRequestSubcommand::Status {
+                repository,
+                remote,
+                host,
+                json,
+            } => pr_status(repository, remote, host, json),
             PullRequestSubcommand::List {
                 repository,
                 remote,
@@ -6010,6 +6940,35 @@ fn main() -> anyhow::Result<()> {
                 host,
                 json,
             } => pr_ready(repository, number, remote, host, json),
+            PullRequestSubcommand::Diff {
+                number,
+                patch,
+                binary,
+                repository,
+                remote,
+                host,
+                output,
+            } => pr_diff(number, patch, binary, repository, remote, host, output),
+            PullRequestSubcommand::UpdateBranch {
+                number,
+                rebase,
+                repository,
+                remote,
+                host,
+            } => pr_update_branch(number, rebase, repository, remote, host),
+            PullRequestSubcommand::Lock {
+                number,
+                reason,
+                repository,
+                remote,
+                host,
+            } => pr_lock(number, reason, repository, remote, host),
+            PullRequestSubcommand::Unlock {
+                number,
+                repository,
+                remote,
+                host,
+            } => pr_unlock(number, repository, remote, host),
             PullRequestSubcommand::Review {
                 repository,
                 number,
@@ -6081,6 +7040,14 @@ fn main() -> anyhow::Result<()> {
                 repository, tag, new_tag, name, notes, notes_file, draft, prerelease, target,
                 remote, host, json,
             ),
+            ReleaseSubcommand::DeleteAsset {
+                tag,
+                asset,
+                yes,
+                repository,
+                remote,
+                host,
+            } => release_delete_asset(tag, asset, yes, repository, remote, host),
             ReleaseSubcommand::Delete {
                 repository,
                 tag,
@@ -6286,6 +7253,13 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 host,
             } => run_cancel(run_id, repository, remote, host),
+            RunSubcommand::Delete {
+                run_id,
+                yes,
+                repository,
+                remote,
+                host,
+            } => run_delete(run_id, yes, repository, remote, host),
             RunSubcommand::Rerun {
                 run_id,
                 repository,
@@ -6540,6 +7514,63 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 host,
             } => browse_organization(organization, remote, host),
+        },
+        Command::Secret(secret) => match secret.command {
+            SecretSubcommand::List {
+                repository,
+                remote,
+                host,
+                json,
+                page,
+                limit,
+            } => secret_list(repository, remote, host, json, page, limit),
+            SecretSubcommand::Set {
+                name,
+                body,
+                body_file,
+                repository,
+                remote,
+                host,
+            } => secret_set(name, body, body_file, repository, remote, host),
+            SecretSubcommand::Delete {
+                name,
+                yes,
+                repository,
+                remote,
+                host,
+            } => secret_delete(name, yes, repository, remote, host),
+        },
+        Command::Variable(variable) => match variable.command {
+            VariableSubcommand::List {
+                repository,
+                remote,
+                host,
+                json,
+                page,
+                limit,
+            } => variable_list(repository, remote, host, json, page, limit),
+            VariableSubcommand::Get {
+                name,
+                repository,
+                remote,
+                host,
+                json,
+            } => variable_get(name, repository, remote, host, json),
+            VariableSubcommand::Set {
+                name,
+                body,
+                body_file,
+                repository,
+                remote,
+                host,
+            } => variable_set(name, body, body_file, repository, remote, host),
+            VariableSubcommand::Delete {
+                name,
+                yes,
+                repository,
+                remote,
+                host,
+            } => variable_delete(name, yes, repository, remote, host),
         },
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
