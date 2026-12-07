@@ -1418,6 +1418,7 @@ enum IssueSubcommand {
         json: bool,
     },
     /// List issues in a repository.
+    #[command(alias = "ls")]
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
         #[arg(short = 'R', long = "repo")]
@@ -2442,6 +2443,7 @@ enum PullRequestSubcommand {
         json: bool,
     },
     /// List pull requests.
+    #[command(alias = "ls")]
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
         #[arg(short = 'R', long = "repo")]
@@ -2547,6 +2549,7 @@ enum PullRequestSubcommand {
         json: bool,
     },
     /// Check out a pull request locally.
+    #[command(name = "checkout", alias = "co")]
     Checkout {
         /// Issue or pull request number.
         number: i64,
@@ -4568,6 +4571,7 @@ fn label_delete(
 #[derive(Subcommand)]
 enum WorkflowSubcommand {
     /// List workflow files.
+    #[command(alias = "ls")]
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
         #[arg(short = 'R', long = "repo")]
@@ -4639,6 +4643,7 @@ struct WorkflowCommand {
 #[derive(Subcommand)]
 enum RunSubcommand {
     /// List workflow runs.
+    #[command(alias = "ls")]
     List {
         /// Repository as `owner/name`. Defaults to the current checkout.
         #[arg(short = 'R', long = "repo")]
