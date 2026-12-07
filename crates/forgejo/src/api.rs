@@ -1111,6 +1111,37 @@ impl ForgejoClient {
         self.get_json(&format!("/licenses/{name}"))
     }
 
+    pub fn list_deploy_keys(
+        &self,
+        owner: &str,
+        repo: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<DeployKey>, ApiError> {
+        self.get_page(&format!("/repos/{owner}/{repo}/keys"), page, per_page)
+    }
+
+    pub fn add_deploy_key(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreateKeyOption,
+    ) -> Result<DeployKey, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/keys"),
+            Some(payload),
+        )
+    }
+
+    pub fn delete_deploy_key(&self, owner: &str, repo: &str, id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/keys/{id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
     pub fn get_repository(&self, owner: &str, repo: &str) -> Result<Repository, ApiError> {
         self.get_json(&format!("/repos/{owner}/{repo}"))
     }
@@ -1935,6 +1966,23 @@ pub struct LicenseTemplateInfo {
     pub body: String,
     #[serde(default)]
     pub implementation: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeployKey {
+    pub id: i64,
+    pub title: String,
+    pub key: String,
+    #[serde(default)]
+    pub key_id: Option<i64>,
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
 }
