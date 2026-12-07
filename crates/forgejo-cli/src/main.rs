@@ -2474,6 +2474,19 @@ enum PullRequestSubcommand {
         #[arg(long)]
         json: bool,
     },
+    /// Show CI status for a pull request.
+    Checks {
+        /// Pull request number.
+        number: i64,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// View a pull request diff.
     Diff {
         /// Pull request number.
@@ -3052,6 +3065,59 @@ fn pr_ready(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_checks(status: &forgejo::api::CombinedStatus) -> String {
+    let statuses = status.statuses.as_deref().unwrap_or_default();
+    if statuses.is_empty() {
+        return "No checks found.".to_string();
+    }
+
+    statuses
+        .iter()
+        .map(|status| {
+            format!(
+                "{}\t{}\t{}",
+                status.status.as_deref().unwrap_or("-"),
+                status.context.as_deref().unwrap_or("-"),
+                status.description.as_deref().unwrap_or("-")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn pr_checks(
+    number: i64,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let pr = client.get_pull_request(&owner, &repo, number)?;
+    let reference = pr
+        .head
+        .map(|head| head.sha)
+        .context("pull request did not report a head commit")?;
+    let status = client.get_combined_status(&owner, &repo, &reference, 1, 100)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+    } else {
+        println!("Combined: {}", status.state.as_deref().unwrap_or("-"));
+        println!("{}", render_checks(&status));
+    }
+
+    Ok(())
+}
+
 fn pr_diff(
     number: i64,
     patch: bool,
@@ -7321,6 +7387,13 @@ fn main() -> anyhow::Result<()> {
                 host,
                 json,
             } => pr_ready(repository, number, remote, host, json),
+            PullRequestSubcommand::Checks {
+                number,
+                repository,
+                remote,
+                host,
+                json,
+            } => pr_checks(number, repository, remote, host, json),
             PullRequestSubcommand::Diff {
                 number,
                 patch,

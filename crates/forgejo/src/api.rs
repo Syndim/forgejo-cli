@@ -1458,6 +1458,21 @@ impl ForgejoClient {
         Ok(response.bytes)
     }
 
+    pub fn get_combined_status(
+        &self,
+        owner: &str,
+        repo: &str,
+        reference: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<CombinedStatus, ApiError> {
+        let encoded =
+            url::form_urlencoded::byte_serialize(reference.as_bytes()).collect::<String>();
+        self.get_json(&format!(
+            "/repos/{owner}/{repo}/commits/{encoded}/status?page={page}&limit={per_page}"
+        ))
+    }
+
     pub fn update_pull_request_branch(
         &self,
         owner: &str,
@@ -1818,6 +1833,35 @@ pub struct ActionRun {
     pub trigger_user: Option<User>,
     #[serde(default)]
     pub repository: Option<Repository>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitStatus {
+    #[serde(default)]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub target_url: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CombinedStatus {
+    pub sha: String,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub statuses: Option<Vec<CommitStatus>>,
+    #[serde(default)]
+    pub total_count: Option<i64>,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
