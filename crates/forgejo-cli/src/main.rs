@@ -528,6 +528,11 @@ enum RepoSubcommand {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Manage deploy keys.
+    DeployKey {
+        #[command(subcommand)]
+        command: DeployKeySubcommand,
+    },
     /// List and view gitignore templates.
     Gitignore {
         #[command(subcommand)]
@@ -1170,6 +1175,168 @@ enum RepoTemplateCommand {
         /// Template name.
         name: String,
     },
+}
+
+#[derive(Subcommand)]
+enum DeployKeySubcommand {
+    List {
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "1")]
+        page: u32,
+        #[arg(short = 'L', long, default_value = "30")]
+        limit: u32,
+    },
+    Add {
+        /// Key title.
+        #[arg(long)]
+        title: String,
+        /// SSH public key.
+        #[arg(long)]
+        key: Option<String>,
+        /// Read the SSH public key from a file, or `-` for stdin.
+        #[arg(long)]
+        key_file: Option<String>,
+        /// Make the key read-only.
+        #[arg(long)]
+        read_only: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    Delete {
+        /// Key ID.
+        key_id: i64,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+        #[arg(short = 'R', long = "repo")]
+        repository: Option<String>,
+        #[arg(long)]
+        remote: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
+}
+
+fn render_deploy_key(key: &forgejo::api::DeployKey) -> String {
+    [
+        format!("Key: {}", key.id),
+        format!("Title: {}", key.title),
+        format!("Fingerprint: {}", key.fingerprint.as_deref().unwrap_or("-")),
+        format!("Read only: {}", key.read_only.unwrap_or(false)),
+    ]
+    .join("\n")
+}
+
+fn deploy_key_list(
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+    page: u32,
+    limit: u32,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let keys = client.list_deploy_keys(&owner, &repo, page, limit)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&keys)?);
+    } else if keys.is_empty() {
+        println!("No deploy keys found.");
+    } else {
+        println!(
+            "{}",
+            keys.iter()
+                .map(|key| format!("#{} {}", key.id, key.title))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deploy_key_add(
+    title: String,
+    key: Option<String>,
+    key_file: Option<String>,
+    read_only: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let key = read_text(key, key_file, "SSH public key")?;
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    let payload = forgejo::api::CreateKeyOption {
+        title,
+        key,
+        read_only: Some(read_only),
+    };
+    let added = client.add_deploy_key(&owner, &repo, &payload)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&added)?);
+    } else {
+        println!("{}", render_deploy_key(&added));
+    }
+
+    Ok(())
+}
+
+fn deploy_key_delete(
+    key_id: i64,
+    yes: bool,
+    repository: Option<String>,
+    remote: Option<String>,
+    host: Option<String>,
+) -> anyhow::Result<()> {
+    let (client, context) =
+        resolve_client(repository.as_deref(), host.as_deref(), remote.as_deref())?;
+    let (owner, repo) = match repository {
+        Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
+        None => {
+            let context = context.context("no repository context was found")?;
+            (context.owner, context.repo)
+        }
+    };
+
+    if !yes && !confirm(&format!("Delete deploy key {key_id}? Type yes to confirm:"))? {
+        bail!("deploy key deletion was not confirmed");
+    }
+
+    client.delete_deploy_key(&owner, &repo, key_id)?;
+    println!("Deleted deploy key {key_id}");
+    Ok(())
 }
 
 fn repo_gitignore(command: RepoTemplateCommand) -> anyhow::Result<()> {
@@ -8207,6 +8374,35 @@ fn main() -> anyhow::Result<()> {
                 remote,
                 host,
             } => repo_read_file(path, reference, output, json, repository, remote, host),
+            RepoSubcommand::DeployKey { command } => match command {
+                DeployKeySubcommand::List {
+                    repository,
+                    remote,
+                    host,
+                    json,
+                    page,
+                    limit,
+                } => deploy_key_list(repository, remote, host, json, page, limit),
+                DeployKeySubcommand::Add {
+                    title,
+                    key,
+                    key_file,
+                    read_only,
+                    repository,
+                    remote,
+                    host,
+                    json,
+                } => deploy_key_add(
+                    title, key, key_file, read_only, repository, remote, host, json,
+                ),
+                DeployKeySubcommand::Delete {
+                    key_id,
+                    yes,
+                    repository,
+                    remote,
+                    host,
+                } => deploy_key_delete(key_id, yes, repository, remote, host),
+            },
             RepoSubcommand::Gitignore { command } => repo_gitignore(command),
             RepoSubcommand::License { command } => repo_license(command),
             RepoSubcommand::ReadDir {
