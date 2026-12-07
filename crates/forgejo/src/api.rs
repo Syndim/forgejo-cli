@@ -1201,6 +1201,53 @@ impl ForgejoClient {
         )
     }
 
+    pub fn delete_issue(&self, owner: &str, repo: &str, index: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/issues/{index}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn lock_issue(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let payload = reason.map(|reason| serde_json::json!({ "reason": reason }));
+        self.request(
+            Method::Put,
+            &format!("/repos/{owner}/{repo}/issues/{index}/lock"),
+            payload.as_ref(),
+        )
+    }
+
+    pub fn unlock_issue(&self, owner: &str, repo: &str, index: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/issues/{index}/lock"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn pin_issue(&self, owner: &str, repo: &str, index: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/issues/{index}/pin"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn unpin_issue(&self, owner: &str, repo: &str, index: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/issues/{index}/pin"),
+            None::<&serde_json::Value>,
+        )
+    }
+
     pub fn edit_issue(
         &self,
         owner: &str,
@@ -1305,6 +1352,48 @@ impl ForgejoClient {
             Method::Patch,
             &format!("/repos/{owner}/{repo}/pulls/{index}"),
             Some(payload),
+        )
+    }
+
+    pub fn get_pull_request_diff(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        patch: bool,
+        binary: bool,
+    ) -> Result<Vec<u8>, ApiError> {
+        let diff_type = if patch { "patch" } else { "diff" };
+        let query = if binary { "?binary=true" } else { "" };
+        let response = self.transport.send(ApiRequest {
+            method: Method::Get,
+            url: format!(
+                "{}/api/v1/repos/{owner}/{repo}/pulls/{index}.{diff_type}{query}",
+                self.base_url.trim_end_matches('/')
+            ),
+            headers: vec![("Accept".to_string(), "text/plain".to_string())],
+            body: None,
+        })?;
+
+        if !response.is_success() {
+            return Err(error_from_response(&response));
+        }
+
+        Ok(response.bytes)
+    }
+
+    pub fn update_pull_request_branch(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        rebase: bool,
+    ) -> Result<(), ApiError> {
+        let style = if rebase { "rebase" } else { "merge" };
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/pulls/{index}/update?style={style}"),
+            None::<&serde_json::Value>,
         )
     }
 
@@ -1656,6 +1745,23 @@ pub struct ActionRun {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionSecret {
+    pub name: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionVariable {
+    pub name: String,
+    pub data: String,
+    #[serde(default)]
+    pub owner_id: Option<i64>,
+    #[serde(default)]
+    pub repo_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionArtifact {
     pub id: i64,
     pub name: String,
@@ -1835,6 +1941,95 @@ impl ForgejoClient {
         self.request(
             Method::Post,
             &format!("/repos/{owner}/{repo}/actions/runs/{run_id}/rerun"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn list_secrets(
+        &self,
+        owner: &str,
+        repo: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<ActionSecret>, ApiError> {
+        self.get_page(
+            &format!("/repos/{owner}/{repo}/actions/secrets"),
+            page,
+            per_page,
+        )
+    }
+
+    pub fn set_secret(
+        &self,
+        owner: &str,
+        repo: &str,
+        name: &str,
+        value: &str,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Put,
+            &format!("/repos/{owner}/{repo}/actions/secrets/{name}"),
+            Some(&serde_json::json!({ "data": value })),
+        )
+    }
+
+    pub fn delete_secret(&self, owner: &str, repo: &str, name: &str) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/actions/secrets/{name}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn list_variables(
+        &self,
+        owner: &str,
+        repo: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<ActionVariable>, ApiError> {
+        self.get_page(
+            &format!("/repos/{owner}/{repo}/actions/variables"),
+            page,
+            per_page,
+        )
+    }
+
+    pub fn get_variable(
+        &self,
+        owner: &str,
+        repo: &str,
+        name: &str,
+    ) -> Result<ActionVariable, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/actions/variables/{name}"))
+    }
+
+    pub fn set_variable(
+        &self,
+        owner: &str,
+        repo: &str,
+        name: &str,
+        value: &str,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Put,
+            &format!("/repos/{owner}/{repo}/actions/variables/{name}"),
+            Some(&serde_json::json!({ "value": value })),
+        )
+    }
+
+    pub fn delete_variable(&self, owner: &str, repo: &str, name: &str) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/actions/variables/{name}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn delete_run(&self, owner: &str, repo: &str, run_id: i64) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/actions/runs/{run_id}"),
             None::<&serde_json::Value>,
         )
     }
