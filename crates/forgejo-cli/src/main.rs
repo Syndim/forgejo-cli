@@ -5091,7 +5091,8 @@ fn run_list(
     let (owner, repo) = match repository {
         Some(repository) => forgejo::context::parse_repo_slug(&repository)?,
         None => {
-            let context = context.context("no repository context was found")?;
+            let context =
+                context.context("use --repo OWNER/REPO or run fgj repo set-default OWNER/REPO")?;
             (context.owner, context.repo)
         }
     };
