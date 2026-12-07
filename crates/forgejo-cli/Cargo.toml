@@ -7,7 +7,7 @@ license.workspace = true
 description = "Command-line client for Forgejo"
 
 [[bin]]
-name = "forgejo"
+name = "fgj"
 path = "src/main.rs"
 
 [dependencies]

@@ -19,7 +19,7 @@ use forgejo::context::{
 
 #[derive(Parser)]
 #[command(
-    name = "forgejo",
+    name = "fgj",
     version = forgejo::VERSION,
     about = "Command-line client for Forgejo",
     long_about = None
@@ -5673,7 +5673,7 @@ fn auth_setup_git(host: Option<String>) -> anyhow::Result<()> {
         .context("no Forgejo host was provided and no active host is configured")?;
     let host = normalize_host(&host)?;
 
-    let helper = format!("!forgejo auth credential --host {host}");
+    let helper = format!("!fgj auth credential --host {host}");
     let mut command = ProcessCommand::new("git");
     command
         .args(["config", "--global", "--replace-all"])
