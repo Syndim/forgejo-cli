@@ -1095,6 +1095,22 @@ pub struct CreateForkOption {
 }
 
 impl ForgejoClient {
+    pub fn list_gitignore_templates(&self) -> Result<Vec<String>, ApiError> {
+        self.get_json("/gitignore/templates")
+    }
+
+    pub fn get_gitignore_template(&self, name: &str) -> Result<GitignoreTemplateInfo, ApiError> {
+        self.get_json(&format!("/gitignore/templates/{name}"))
+    }
+
+    pub fn list_license_templates(&self) -> Result<Vec<LicenseTemplate>, ApiError> {
+        self.get_json("/licenses")
+    }
+
+    pub fn get_license_template(&self, name: &str) -> Result<LicenseTemplateInfo, ApiError> {
+        self.get_json(&format!("/licenses/{name}"))
+    }
+
     pub fn get_repository(&self, owner: &str, repo: &str) -> Result<Repository, ApiError> {
         self.get_json(&format!("/repos/{owner}/{repo}"))
     }
@@ -1896,6 +1912,31 @@ pub struct ActionArtifact {
     pub expires_at: Option<String>,
     #[serde(default)]
     pub expired: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitignoreTemplateInfo {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LicenseTemplate {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LicenseTemplateInfo {
+    pub key: String,
+    pub name: String,
+    pub body: String,
+    #[serde(default)]
+    pub implementation: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
