@@ -253,23 +253,8 @@ pub fn resolve_repo_context(
     provider: &dyn RemoteProvider,
     cwd: &Path,
 ) -> Result<RepositoryContext, ContextError> {
-    let remotes = provider.remotes(cwd)?;
-    let selected_remote = choose_remote_context(&remotes, options.remote)?;
-    let selected_context = selected_remote.and_then(|remote| parse_remote_url(&remote.url).ok());
-    let matching_repo = if let Some(explicit_repo) = options.repo {
-        remotes
-            .iter()
-            .filter_map(|remote| parse_remote_url(&remote.url).ok())
-            .find(|remote| {
-                remote.full_name()
-                    == parse_repo_slug(explicit_repo)
-                        .map(|(owner, repo)| format!("{owner}/{repo}"))
-                        .unwrap_or_default()
-            })
-    } else {
-        None
-    };
-
+    // Explicit repository slugs can be resolved without Git. Git is needed only
+    // when the CLI must infer the host, repository, or a named remote.
     if let Some(explicit_repo) = options.repo {
         if let Some(explicit_host) = options.host {
             let host = normalize_context_host(explicit_host)?;
@@ -277,6 +262,32 @@ pub fn resolve_repo_context(
             return Ok(RepositoryContext { host, owner, repo });
         }
 
+        if let Some(host) = options.env_host.or(options.active_host) {
+            let host = normalize_context_host(host)?;
+            let (owner, repo) = parse_repo_slug(explicit_repo)?;
+            return Ok(RepositoryContext { host, owner, repo });
+        }
+    }
+
+    let remotes = provider.remotes(cwd)?;
+    let selected_remote = choose_remote_context(&remotes, options.remote)?;
+    let selected_context = selected_remote.and_then(|remote| parse_remote_url(&remote.url).ok());
+    let matching_repo = options
+        .repo
+        .map(|explicit_repo| {
+            remotes
+                .iter()
+                .filter_map(|remote| parse_remote_url(&remote.url).ok())
+                .find(|remote| {
+                    remote.full_name()
+                        == parse_repo_slug(explicit_repo)
+                            .map(|(owner, repo)| format!("{owner}/{repo}"))
+                            .unwrap_or_default()
+                })
+        })
+        .unwrap_or_default();
+
+    if let Some(explicit_repo) = options.repo {
         if let Some(context) = matching_repo {
             return Ok(context.into());
         }
@@ -354,6 +365,40 @@ mod tests {
             remotes.sort_by(|left, right| left.name.cmp(&right.name));
             Ok(remotes)
         }
+    }
+
+    struct PanicRemoteProvider;
+
+    impl RemoteProvider for PanicRemoteProvider {
+        fn remotes(&self, _cwd: &Path) -> Result<Vec<GitRemote>, ContextError> {
+            panic!("Git must not be used when repository and host are explicit")
+        }
+    }
+
+    #[test]
+    fn does_not_call_git_when_repo_and_host_are_explicit() {
+        let options = ContextOptions {
+            repo: Some("group/subgroup/repo"),
+            host: Some("https://codeberg.org"),
+            ..Default::default()
+        };
+
+        let context = resolve_repo_context(&options, &PanicRemoteProvider, Path::new(".")).unwrap();
+        assert_eq!(context.host, "https://codeberg.org");
+        assert_eq!(context.full_name(), "group/subgroup/repo");
+    }
+
+    #[test]
+    fn does_not_call_git_when_repo_and_active_host_are_explicit() {
+        let options = ContextOptions {
+            repo: Some("group/subgroup/repo"),
+            active_host: Some("https://codeberg.org"),
+            ..Default::default()
+        };
+
+        let context = resolve_repo_context(&options, &PanicRemoteProvider, Path::new(".")).unwrap();
+        assert_eq!(context.host, "https://codeberg.org");
+        assert_eq!(context.full_name(), "group/subgroup/repo");
     }
 
     #[test]
