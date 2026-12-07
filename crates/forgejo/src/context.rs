@@ -20,7 +20,9 @@ pub enum ContextError {
     UnknownRemote(String),
     #[error("could not determine the repository host; use --host")]
     MissingHost,
-    #[error("could not determine the repository context")]
+    #[error(
+        "could not determine repository context; use --repo OWNER/REPO or run fgj repo set-default OWNER/REPO"
+    )]
     MissingContext,
 }
 
@@ -253,8 +255,8 @@ pub fn resolve_repo_context(
     provider: &dyn RemoteProvider,
     cwd: &Path,
 ) -> Result<RepositoryContext, ContextError> {
-    // Explicit repository slugs can be resolved without Git. Git is needed only
-    // when the CLI must infer the host, repository, or a named remote.
+    // Explicit repository slugs are API-first. Git is only used when no explicit
+    // repository is available and the CLI must infer a repository or remote.
     if let Some(explicit_repo) = options.repo {
         if let Some(explicit_host) = options.host {
             let host = normalize_context_host(explicit_host)?;
@@ -267,44 +269,23 @@ pub fn resolve_repo_context(
             let (owner, repo) = parse_repo_slug(explicit_repo)?;
             return Ok(RepositoryContext { host, owner, repo });
         }
+
+        return Err(ContextError::MissingHost);
+    }
+
+    // Git is opt-in through --remote. API-first commands can resolve explicit
+    // repository slugs without touching the working checkout.
+    if options.remote.is_none() {
+        return Err(ContextError::MissingContext);
     }
 
     let remotes = provider.remotes(cwd)?;
     let selected_remote = choose_remote_context(&remotes, options.remote)?;
     let selected_context = selected_remote.and_then(|remote| parse_remote_url(&remote.url).ok());
-    let matching_repo = options
-        .repo
-        .map(|explicit_repo| {
-            remotes
-                .iter()
-                .filter_map(|remote| parse_remote_url(&remote.url).ok())
-                .find(|remote| {
-                    remote.full_name()
-                        == parse_repo_slug(explicit_repo)
-                            .map(|(owner, repo)| format!("{owner}/{repo}"))
-                            .unwrap_or_default()
-                })
-        })
-        .unwrap_or_default();
-
-    if let Some(explicit_repo) = options.repo {
-        if let Some(context) = matching_repo {
-            return Ok(context.into());
-        }
-
-        let host = options
-            .env_host
-            .or(options.active_host)
-            .ok_or(ContextError::MissingHost)?;
-        let host = normalize_context_host(host)?;
-        let (owner, repo) = parse_repo_slug(explicit_repo)?;
-        return Ok(RepositoryContext { host, owner, repo });
-    }
 
     if let Some(explicit_host) = options.host {
         let host = normalize_context_host(explicit_host)?;
         let context = selected_context
-            .or(matching_repo)
             .or_else(|| {
                 remotes
                     .iter()
@@ -335,7 +316,6 @@ pub fn resolve_repo_context(
         matching_active_host
     }
     .or(selected_context)
-    .or(matching_repo)
     .ok_or(ContextError::MissingContext)?;
 
     Ok(context.into())
@@ -466,8 +446,11 @@ mod tests {
                 ),
             ]),
         };
-        let context =
-            resolve_repo_context(&ContextOptions::default(), &provider, Path::new(".")).unwrap();
+        let options = ContextOptions {
+            remote: Some("origin"),
+            ..Default::default()
+        };
+        let context = resolve_repo_context(&options, &provider, Path::new(".")).unwrap();
 
         assert_eq!(context.host, "https://codeberg.org");
         assert_eq!(context.full_name(), "group/repo");
@@ -512,27 +495,15 @@ mod tests {
     }
 
     #[test]
-    fn uses_remote_matching_explicit_repo() {
-        let provider = MockRemoteProvider {
-            remotes: HashMap::from([
-                (
-                    "fork".to_string(),
-                    "https://other.example/fork-user/repo.git".to_string(),
-                ),
-                (
-                    "origin".to_string(),
-                    "git@codeberg.org:group/repo.git".to_string(),
-                ),
-            ]),
-        };
+    fn does_not_call_git_when_repo_is_explicit_without_host() {
         let options = ContextOptions {
-            repo: Some("fork-user/repo"),
+            repo: Some("group/repo"),
             ..Default::default()
         };
-        let context = resolve_repo_context(&options, &provider, Path::new(".")).unwrap();
 
-        assert_eq!(context.host, "https://other.example");
-        assert_eq!(context.full_name(), "fork-user/repo");
+        let error =
+            resolve_repo_context(&options, &PanicRemoteProvider, Path::new(".")).unwrap_err();
+        assert!(matches!(error, ContextError::MissingHost));
     }
 
     #[test]
@@ -565,6 +536,7 @@ mod tests {
         };
         let options = ContextOptions {
             active_host: Some("https://other.example"),
+            remote: Some("fork"),
             ..Default::default()
         };
         let context = resolve_repo_context(&options, &provider, Path::new(".")).unwrap();
