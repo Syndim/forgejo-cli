@@ -537,8 +537,39 @@ pub fn normalize_label_color(color: &str) -> Result<String, ApiError> {
 pub struct Milestone {
     pub id: i64,
     pub title: String,
+    #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
     pub due_on: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub open_issues: Option<i64>,
+    #[serde(default)]
+    pub closed_issues: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMilestoneOption {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EditMilestoneOption {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1410,6 +1441,120 @@ impl ForgejoClient {
             Method::Put,
             &format!("/repos/{owner}/{repo}/issues/{index}/labels"),
             Some(payload),
+        )
+    }
+
+    pub fn list_issue_comments(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<Comment>, ApiError> {
+        self.get_page(
+            &format!("/repos/{owner}/{repo}/issues/{index}/comments"),
+            page,
+            per_page,
+        )
+    }
+
+    pub fn get_issue_comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        comment_id: i64,
+    ) -> Result<Comment, ApiError> {
+        self.get_json(&format!(
+            "/repos/{owner}/{repo}/issues/comments/{comment_id}"
+        ))
+    }
+
+    pub fn edit_issue_comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        comment_id: i64,
+        body: &str,
+    ) -> Result<Comment, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/issues/comments/{comment_id}"),
+            Some(&serde_json::json!({ "body": body })),
+        )
+    }
+
+    pub fn delete_issue_comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        comment_id: i64,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/issues/comments/{comment_id}"),
+            None::<&serde_json::Value>,
+        )
+    }
+
+    pub fn get_pull_review(
+        &self,
+        owner: &str,
+        repo: &str,
+        index: i64,
+        review_id: i64,
+    ) -> Result<PullReview, ApiError> {
+        self.get_json(&format!(
+            "/repos/{owner}/{repo}/pulls/{index}/reviews/{review_id}"
+        ))
+    }
+
+    pub fn list_milestones(
+        &self,
+        owner: &str,
+        repo: &str,
+        query: &str,
+    ) -> Result<Vec<Milestone>, ApiError> {
+        self.get_json(&format!("/repos/{owner}/{repo}/milestones?{query}"))
+    }
+
+    pub fn create_milestone(
+        &self,
+        owner: &str,
+        repo: &str,
+        payload: &CreateMilestoneOption,
+    ) -> Result<Milestone, ApiError> {
+        self.request(
+            Method::Post,
+            &format!("/repos/{owner}/{repo}/milestones"),
+            Some(payload),
+        )
+    }
+
+    pub fn edit_milestone(
+        &self,
+        owner: &str,
+        repo: &str,
+        milestone_id: i64,
+        payload: &EditMilestoneOption,
+    ) -> Result<Milestone, ApiError> {
+        self.request(
+            Method::Patch,
+            &format!("/repos/{owner}/{repo}/milestones/{milestone_id}"),
+            Some(payload),
+        )
+    }
+
+    pub fn delete_milestone(
+        &self,
+        owner: &str,
+        repo: &str,
+        milestone_id: i64,
+    ) -> Result<(), ApiError> {
+        self.request(
+            Method::Delete,
+            &format!("/repos/{owner}/{repo}/milestones/{milestone_id}"),
+            None::<&serde_json::Value>,
         )
     }
 

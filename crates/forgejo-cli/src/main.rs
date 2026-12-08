@@ -2,6 +2,13 @@ use std::io::{IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};
 use clap::{Args, CommandFactory, Parser, Subcommand};
+mod domains;
+
+use domains::{
+    BranchCommand, CollaboratorCommand, CommentCommand, CommitCommand, ContentCommand,
+    MilestoneCommand, PackageCommand, ProjectCommand, PullReviewCommand, ReleaseAssetRenameCommand,
+    RunnerCommand, TagCommand, TeamCommand, WebhookCommand,
+};
 use forgejo::api::{
     ActionArtifact, ActionRun, ActionRunFilters, ActionRunJob, Attachment, Comment, Content,
     CreateForkOption, CreateIssueCommentOption, CreateIssueOption, CreateLabelOption,
@@ -38,6 +45,8 @@ enum Command {
     /// Manage Forgejo pull requests.
     #[command(name = "pr")]
     PullRequest(PullRequestCommand),
+    /// Rename a release asset.
+    ReleaseAssetRename(ReleaseAssetRenameCommand),
     /// Manage Forgejo releases.
     Release(ReleaseCommand),
     /// Manage Forgejo repository labels.
@@ -91,6 +100,32 @@ enum Command {
         #[arg(short = 'L', long, default_value = "30")]
         limit: u32,
     },
+    /// Manage Forgejo issue and pull request comments.
+    Comment(CommentCommand),
+    /// Manage pull request reviews.
+    PullReview(PullReviewCommand),
+    /// Manage Forgejo branches.
+    Branch(BranchCommand),
+    /// Manage Forgejo tags.
+    Tag(TagCommand),
+    /// Manage Forgejo commits.
+    Commit(CommitCommand),
+    /// Manage Forgejo milestones.
+    Milestone(MilestoneCommand),
+    /// Manage repository collaborators.
+    Collaborator(CollaboratorCommand),
+    /// Manage organization teams.
+    Team(TeamCommand),
+    /// Manage Forgejo webhooks.
+    Webhook(WebhookCommand),
+    /// Write Forgejo repository content.
+    Content(ContentCommand),
+    /// Manage Forgejo projects.
+    Project(ProjectCommand),
+    /// Manage Forgejo packages.
+    Package(PackageCommand),
+    /// Manage Forgejo Actions runners.
+    Runner(RunnerCommand),
     /// Manage Forgejo repositories.
     Repo(RepoCommand),
 }
@@ -605,7 +640,7 @@ fn resolve_context(
     )?)
 }
 
-fn resolve_client(
+pub(crate) fn resolve_client(
     repository: Option<&str>,
     host: Option<&str>,
     remote: Option<&str>,
@@ -694,7 +729,7 @@ fn render_repository_list(repos: &[Repository]) -> String {
         .join("\n")
 }
 
-fn confirm(message: &str) -> anyhow::Result<bool> {
+pub(crate) fn confirm(message: &str) -> anyhow::Result<bool> {
     print!("{message} ");
     use std::io::Write;
     std::io::stdout().flush()?;
@@ -1745,7 +1780,7 @@ struct IssueCommand {
     command: IssueSubcommand,
 }
 
-fn read_text(
+pub(crate) fn read_text(
     body: Option<String>,
     body_file: Option<String>,
     what: &str,
@@ -1885,7 +1920,7 @@ fn render_issue_list(issues: &[Issue]) -> String {
         .join("\n")
 }
 
-fn render_comment(comment: &Comment) -> String {
+pub(crate) fn render_comment(comment: &Comment) -> String {
     [
         format!("Comment: {}", comment.id),
         format!(
@@ -2939,7 +2974,7 @@ fn render_pull_request_list(prs: &[PullRequest]) -> String {
         .join("\n")
 }
 
-fn render_pull_review(review: &PullReview) -> String {
+pub(crate) fn render_pull_review(review: &PullReview) -> String {
     [
         format!("Review: {}", review.id),
         format!("State: {}", review.state),
@@ -3780,7 +3815,7 @@ fn render_release_list(releases: &[Release]) -> String {
         .join("\n")
 }
 
-fn render_attachment(attachment: &Attachment) -> String {
+pub(crate) fn render_attachment(attachment: &Attachment) -> String {
     [
         format!("Asset: {}", attachment.name),
         format!("Size: {}", attachment.size.unwrap_or(0)),
@@ -3790,7 +3825,7 @@ fn render_attachment(attachment: &Attachment) -> String {
     .join("\n")
 }
 
-fn resolve_release(
+pub(crate) fn resolve_release(
     client: &ForgejoClient,
     owner: &str,
     repo: &str,
@@ -5795,7 +5830,7 @@ fn render_gpg_key_list(keys: &[GPGKey]) -> String {
         .join("\n")
 }
 
-fn create_client_without_context(
+pub(crate) fn create_client_without_context(
     host: Option<&str>,
     remote: Option<&str>,
 ) -> anyhow::Result<ForgejoClient> {
@@ -8372,6 +8407,28 @@ fn main() -> anyhow::Result<()> {
                 host,
             } => variable_delete(name, yes, repository, remote, host),
         },
+        Command::Comment(comment) => domains::comment(comment.command),
+        Command::PullReview(review) => domains::pull_review(review.command),
+        Command::ReleaseAssetRename(rename) => domains::release_rename_asset(
+            rename.repository,
+            rename.tag,
+            rename.asset,
+            rename.new_name,
+            rename.remote,
+            rename.host,
+            rename.json,
+        ),
+        Command::Branch(branch) => domains::branch(branch.command),
+        Command::Tag(tag) => domains::tag(tag.command),
+        Command::Commit(commit) => domains::commit(commit.command),
+        Command::Milestone(milestone) => domains::milestone(milestone.command),
+        Command::Collaborator(collaborator) => domains::collaborator(collaborator.command),
+        Command::Team(team) => domains::team(team.command),
+        Command::Webhook(webhook) => domains::webhook(webhook.command),
+        Command::Content(content) => domains::content(content.command),
+        Command::Project(project) => domains::project(project.command),
+        Command::Package(package) => domains::package(package.command),
+        Command::Runner(runner) => domains::runner(runner.command),
         Command::Repo(repo) => match repo.command {
             RepoSubcommand::View {
                 repository,
@@ -8632,6 +8689,9 @@ mod tests {
                 title: "v1.0".to_string(),
                 description: None,
                 due_on: None,
+                state: Some("open".to_string()),
+                open_issues: Some(1),
+                closed_issues: Some(0),
             }),
             html_url: "https://codeberg.org/owner/repo/issues/1".to_string(),
             url: None,
@@ -9068,11 +9128,6 @@ mod cli_tests {
 
         Cli::command().debug_assert();
     }
-}
-
-#[cfg(test)]
-mod alias_tests {
-    use super::*;
 
     #[test]
     fn expands_non_builtin_aliases_and_passes_arguments() {
