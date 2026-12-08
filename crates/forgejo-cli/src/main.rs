@@ -5812,6 +5812,34 @@ fn create_client_without_context(
     ForgejoClient::new(auth).map_err(Into::into)
 }
 
+fn expand_alias(config: &forgejo::config::Config, args: &[String]) -> anyhow::Result<Vec<String>> {
+    let Some(first) = args.first() else {
+        return Ok(Vec::new());
+    };
+
+    let is_builtin = Cli::command().get_subcommands().any(|command| {
+        command.get_name() == first || command.get_aliases().any(|alias| alias == first)
+    });
+    if is_builtin {
+        return Ok(args.to_vec());
+    }
+
+    let Some(alias) = config.alias(first) else {
+        return Ok(args.to_vec());
+    };
+    let mut expanded = shlex::split(alias).context("alias command contained invalid quoting")?;
+    if expanded.is_empty() {
+        bail!("alias {first} is empty");
+    }
+    expanded.extend(args[1..].iter().cloned());
+    Ok(expanded)
+}
+
+fn resolve_alias_args(args: Vec<String>) -> anyhow::Result<Vec<String>> {
+    let config = forgejo::config::Config::load_default()?;
+    expand_alias(&config, &args)
+}
+
 fn org_list(
     mine: bool,
     remote: Option<String>,
@@ -6714,7 +6742,7 @@ struct ConfigCommand {
 #[derive(Subcommand)]
 enum AliasSubcommand {
     /// Add or replace an alias.
-    #[command(name = "set")]
+    #[command(name = "set", alias = "add")]
     Add {
         /// Alias name.
         alias: String,
@@ -7403,7 +7431,9 @@ fn variable_delete(
 }
 
 fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = resolve_alias_args(raw_args)?;
+    let cli = Cli::parse_from(args);
 
     match cli.command {
         Command::Auth(auth) => match auth.command {
@@ -9037,5 +9067,30 @@ mod cli_tests {
         }
 
         Cli::command().debug_assert();
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+
+    #[test]
+    fn expands_non_builtin_aliases_and_passes_arguments() {
+        let mut config = forgejo::config::Config::default();
+        config.set_alias("co", "pr checkout");
+        let args = expand_alias(
+            &config,
+            &["co".to_string(), "42".to_string(), "--json".to_string()],
+        )
+        .unwrap();
+        assert_eq!(args, ["pr", "checkout", "42", "--json"]);
+    }
+
+    #[test]
+    fn builtin_commands_win_over_aliases() {
+        let mut config = forgejo::config::Config::default();
+        config.set_alias("pr", "issue list");
+        let args = expand_alias(&config, &["pr".to_string(), "list".to_string()]).unwrap();
+        assert_eq!(args, ["pr", "list"]);
     }
 }
