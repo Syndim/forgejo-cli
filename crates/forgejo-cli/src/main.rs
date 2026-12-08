@@ -423,7 +423,7 @@ enum RepoSubcommand {
         #[arg(short = 'd', long)]
         description: Option<String>,
         /// Repository home page URL.
-        #[arg(short = 'h', long = "homepage")]
+        #[arg(long = "homepage")]
         homepage: Option<String>,
         /// Default branch.
         #[arg(long)]
@@ -9012,5 +9012,30 @@ mod tests {
         let rendered = render_repository_list(&[repository()]);
         assert_eq!(rendered, "owner/repo");
         assert_eq!(render_repository_list(&[]), "No repositories found.");
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use clap_complete::Shell as CompleteShell;
+
+    use super::*;
+
+    #[test]
+    fn command_tree_and_completions_are_valid() {
+        for shell in [
+            CompleteShell::Bash,
+            CompleteShell::Zsh,
+            CompleteShell::Fish,
+            CompleteShell::PowerShell,
+        ] {
+            let mut buffer = Vec::new();
+            let mut command = Cli::command();
+            let name = command.get_name().to_string();
+            clap_complete::generate(shell, &mut command, name, &mut buffer);
+            assert!(!buffer.is_empty());
+        }
+
+        Cli::command().debug_assert();
     }
 }
