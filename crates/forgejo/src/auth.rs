@@ -1,10 +1,12 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 use thiserror::Error;
 use url::Url;
 
@@ -158,23 +160,25 @@ impl AuthStore {
     }
 
     pub fn save(&self) -> Result<(), AuthError> {
-        if let Some(parent) = self
+        let parent = self
             .path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            fs::create_dir_all(parent)?;
-        }
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
 
         let contents = toml::to_string_pretty(&self.config).map_err(std::io::Error::other)?;
-        fs::write(&self.path, contents)?;
+        let mut file = NamedTempFile::new_in(parent)?;
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600))?;
+            file.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
         }
 
+        file.write_all(contents.as_bytes())?;
+        file.persist(&self.path).map_err(|error| error.error)?;
         Ok(())
     }
 
@@ -299,6 +303,36 @@ mod tests {
             format!("{:?}", hosts.get("https://codeberg.org").unwrap()),
             "HostAuth { token: \"***\" }"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_save_replaces_an_existing_file_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+        let mut store = AuthStore::new(&path);
+        store.save().unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let original = fs::read_to_string(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let linked_path = dir.path().join("previous-auth.toml");
+        fs::hard_link(&path, &linked_path).unwrap();
+
+        store.set_host("forgejo.example", "fixture-token").unwrap();
+        store.save().unwrap();
+
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(AuthStore::load(&path).unwrap().config(), store.config());
+        assert_eq!(fs::read_to_string(linked_path).unwrap(), original);
     }
 
     #[test]
