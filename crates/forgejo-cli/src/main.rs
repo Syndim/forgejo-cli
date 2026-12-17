@@ -7468,7 +7468,7 @@ fn variable_delete(
 fn main() -> anyhow::Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let args = resolve_alias_args(raw_args)?;
-    let cli = Cli::parse_from(args);
+    let cli = Cli::parse_from(std::iter::once("fgj".to_owned()).chain(args));
 
     match cli.command {
         Command::Auth(auth) => match auth.command {
